@@ -175,6 +175,35 @@ pub fn is_dir_chain_accessible_path(dir_path: &[u8]) -> bool {
     true
 }
 
+/// For every directory in `index`, whether the current user can list it and all its ancestors.
+/// Checks in parallel, for when all directories are needed at once.
+pub fn visible_dirs(index: &IndexFile) -> Vec<bool> {
+    use rayon::prelude::*;
+    let dirs = index.dirs();
+    let mut visible: Vec<bool> = dirs
+        .par_iter()
+        .enumerate()
+        .map(|(d, rec)| {
+            let is_root = rec.parent_id == NO_PARENT || rec.parent_id as usize == d;
+            index.dir_path(d as u32).is_some_and(|p| {
+                if is_root {
+                    is_dir_chain_accessible_path(p)
+                } else {
+                    is_dir_accessible(p)
+                }
+            })
+        })
+        .collect();
+    // Parents precede their children in the index; treat anything else as hidden.
+    for (d, rec) in dirs.iter().enumerate() {
+        let parent = rec.parent_id as usize;
+        if rec.parent_id != NO_PARENT && parent != d {
+            visible[d] = visible[d] && parent < d && visible[parent];
+        }
+    }
+    visible
+}
+
 /// Per-search visibility cache ensuring an unprivileged user reading a shared root index
 /// only sees entries whose parent directory AND every ancestor directory they can list/traverse
 /// (`access(R_OK|X_OK)`), and whose path resolves via `lstat(2)` under their real credentials.

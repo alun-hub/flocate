@@ -9,7 +9,7 @@ use crate::output::{exists_lstat, format_timestamp_local};
 use crate::search::content::{ContentSearchHit, ContentSearchStats, search_content_in};
 use crate::search::query::Query;
 use crate::search::ranker::{SearchContext, SearchHit, match_index, path_is_under, rank_hits};
-use crate::security::{VisibilityChecker, is_running_as_root};
+use crate::security::{VisibilityChecker, is_running_as_root, visible_dirs};
 
 /// `SearchHit::source` of hits from the user's own index.
 pub const SOURCE_OWN: u8 = 0;
@@ -20,7 +20,7 @@ pub const SOURCE_SHARED: u8 = 1;
 /// below its roots, so an index that was built once and forgotten does not hide newer files.
 const STALE_AFTER_SECS: i64 = 24 * 60 * 60;
 
-/// Number of entries and directories searched, without double counting the overlap.
+/// Number of entries and directories the user can find, without double counting the overlap.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SetCounts {
     pub entries: u64,
@@ -101,14 +101,23 @@ impl IndexSet {
                 counts.dirs += own.header().dir_count;
             }
             if let Some(shared) = &self.shared {
-                let covered: Vec<bool> = (0..shared.dirs().len())
-                    .map(|d| shared.dir_path(d as u32).is_some_and(|p| self.is_below_own_root(p)))
+                // Only visible directories may count: the user chooses `own_roots`, so a total that
+                // included hidden ones would reveal what is below any path used as a root.
+                let counted: Vec<bool> = visible_dirs(shared)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(d, visible)| {
+                        visible
+                            && shared
+                                .dir_path(d as u32)
+                                .is_some_and(|p| !self.is_below_own_root(p))
+                    })
                     .collect();
-                counts.dirs += covered.iter().filter(|c| !**c).count() as u64;
+                counts.dirs += counted.iter().filter(|c| **c).count() as u64;
                 counts.entries += shared
                     .entries()
                     .iter()
-                    .filter(|e| !covered.get(e.dir_id as usize).copied().unwrap_or(true))
+                    .filter(|e| counted.get(e.dir_id as usize).copied().unwrap_or(false))
                     .count() as u64;
             }
             counts
@@ -436,6 +445,20 @@ mod tests {
         let (paths, total) = t.paths(&set, "zebra");
         assert_eq!(paths, ["sys/etc/zebra.conf", "sys/home/me/zebra.txt"]);
         assert_eq!(total, 2);
+
+        // Neither the total nor the effect of an own root may reveal what is below a hidden path.
+        let count_with_root = |root: &str| {
+            let mut b = IndexBuilder::new(
+                vec![t.base.join(root).as_os_str().as_bytes().to_vec()],
+                i64::MAX / 4,
+                1,
+            );
+            b.add_dir(b"/", crate::index::format::NO_PARENT, 1, 1, 0, 0, 0, 0).unwrap();
+            let own = Arc::new(IndexFile::from_bytes(b.serialize().unwrap()).unwrap());
+            IndexSet::new(Some(own), set.shared.clone()).counts()
+        };
+        assert_eq!(count_with_root("sys/home/other"), count_with_root("sys/home/missing"));
+        assert_ne!(count_with_root("sys/etc"), count_with_root("sys/home/missing"));
 
         // `no_check` must not disable the visibility check.
         let shared = set.index(SOURCE_SHARED).unwrap();
