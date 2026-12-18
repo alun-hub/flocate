@@ -7,10 +7,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static CLI_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn temp_dir(name: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
     let seq = CLI_SEQ.fetch_add(1, Ordering::Relaxed);
     let p = std::env::temp_dir().join(format!("flocate-cli-{name}-{}-{seq}", std::process::id()));
     let _ = fs::remove_dir_all(&p);
     fs::create_dir_all(&p).unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
     p
 }
 

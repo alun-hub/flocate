@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use crate::classify::TypeFlags;
 use crate::config::{APP_VERSION, RuntimeConfig};
 use crate::editor::open_in_gui_editor;
-use crate::index::format::IndexFile;
+use crate::index::format::{IndexFile, ensure_safe_parent_dir};
 use crate::index::walker::{UpdateReason, update_index};
 use crate::output::{exists_lstat, format_bytes, format_timestamp_local, sanitize_for_terminal};
 use crate::search::content::{DEFAULT_MAX_GREP_FILE_SIZE, search_content_cancellable};
@@ -33,6 +33,57 @@ const MAX_WEB_HITS: usize = 250;
 const WEB_TOP_K: usize = 500;
 const MAX_CONCURRENT_CONNS: usize = 32;
 const MAX_HTTP_HEADER_BYTES: u64 = 16 * 1024;
+const SESSION_COOKIE_NAME: &str = "flocate_session";
+
+const LOGIN_HTML: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>flocate — Sign in</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: light-dark(#f8fafc, #111318);
+      color: light-dark(#0f172a, #e5e7eb);
+    }
+    .card {
+      width: min(440px, 92vw); padding: 28px; border-radius: 14px;
+      background: light-dark(#ffffff, #1b1f27);
+      border: 1px solid light-dark(#e2e8f0, #2e3440);
+      box-shadow: 0 8px 28px rgba(0,0,0,.18);
+    }
+    .logo { display: block; height: 40px; margin: 0 auto 14px; }
+    h1 { font-size: 1.05rem; margin: 0 0 8px; text-align: center; }
+    p { font-size: 0.88rem; opacity: .82; line-height: 1.45; margin: 0 0 16px; }
+    form { display: flex; flex-direction: column; gap: 10px; }
+    input {
+      padding: 10px 12px; border-radius: 8px; font-family: ui-monospace, monospace;
+      border: 1px solid light-dark(#cbd5e1, #3b4252);
+      background: light-dark(#f8fafc, #111318); color: inherit; font-size: 0.88rem;
+    }
+    button {
+      padding: 10px 14px; border-radius: 8px; border: 0; cursor: pointer;
+      background: #4f6ef7; color: #fff; font-weight: 600; font-size: 0.92rem;
+    }
+    button:hover { opacity: .92; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <img src="/logo.svg" alt="flocate" class="logo">
+    <h1>Session authentication required</h1>
+    <p>Open the tokenized URL printed by <code>flocate --web</code>, or paste the session token from your <code>0600</code> token file below.</p>
+    <form method="POST" action="/auth">
+      <input type="password" name="token" placeholder="Paste session token" autocomplete="off" required autofocus>
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>"#;
 
 type IndexFingerprint = (u64, i64, i64, u64); // (inode, mtime_sec, mtime_nsec, file_len)
 
@@ -57,6 +108,7 @@ struct WebState {
     allowed_hosts: Vec<String>,
     loaded: RwLock<LoadedIndex>,
     pinned_system: bool,
+    auth_token: String,
 }
 
 impl WebState {
@@ -64,6 +116,7 @@ impl WebState {
         cfg: RuntimeConfig,
         opts: WebServerOptions,
         preopened: Option<IndexFile>,
+        auth_token: String,
     ) -> Self {
         let pinned_system = preopened.is_some();
         let (index, fingerprint) = if let Some(idx) = preopened {
@@ -87,6 +140,7 @@ impl WebState {
             allowed_hosts,
             loaded: RwLock::new(LoadedIndex { index, fingerprint }),
             pinned_system,
+            auth_token,
         }
     }
 
@@ -120,11 +174,102 @@ impl WebState {
 
     fn is_host_allowed(&self, host_header: Option<&str>) -> bool {
         let Some(raw) = host_header else {
-            return true;
+            return false;
         };
         let host = strip_port(raw.trim()).to_ascii_lowercase();
         self.allowed_hosts.iter().any(|a| a == &host)
     }
+
+    fn is_valid_token(&self, candidate: &str) -> bool {
+        constant_time_eq(self.auth_token.as_bytes(), candidate.trim().as_bytes())
+    }
+
+    fn is_authenticated(&self, req: &HttpRequest) -> bool {
+        if let Some(hdr) = req.headers.get("x-flocate-token") {
+            if self.is_valid_token(hdr) {
+                return true;
+            }
+        }
+        if let Some(cookie_hdr) = req.headers.get("cookie") {
+            for part in cookie_hdr.split(';') {
+                if let Some((k, v)) = part.trim().split_once('=') {
+                    if k.trim() == SESSION_COOKIE_NAME && self.is_valid_token(v) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+fn generate_auth_token() -> Result<String, String> {
+    let mut urandom = File::open("/dev/urandom")
+        .map_err(|e| format!("Failed to open /dev/urandom for Web UI auth token: {e}"))?;
+    let mut bytes = [0u8; 32];
+    urandom
+        .read_exact(&mut bytes)
+        .map_err(|e| format!("Failed to read random bytes for Web UI auth token: {e}"))?;
+    let mut hex = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(hex)
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn write_token_file(db_path: &Path, token: &str) -> Option<PathBuf> {
+    let mut os = db_path.as_os_str().to_os_string();
+    os.push(".web-token");
+    let dest = PathBuf::from(os);
+    let parent = match dest.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    if ensure_safe_parent_dir(parent).is_err() {
+        return None;
+    }
+    let tmp = parent.join(format!(".flocate-web-token.tmp.{}", std::process::id()));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&tmp)?;
+        f.write_all(token.as_bytes())?;
+        f.write_all(b"\n")?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp);
+        return None;
+    }
+    if fs::rename(&tmp, &dest).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return None;
+    }
+    Some(dest)
+}
+
+fn is_loopback_bind(bind: &str) -> bool {
+    let trimmed = bind.trim().trim_start_matches('[').trim_end_matches(']');
+    if trimmed.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    trimmed.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 fn file_fingerprint(path: &PathBuf) -> Option<IndexFingerprint> {
@@ -155,18 +300,26 @@ pub fn run_web_server(
         );
     }
 
+    if !is_loopback_bind(&opts.bind) {
+        return Err(format!(
+            "Refusing to bind unencrypted Web UI on non-loopback address '{}'. Bind to 127.0.0.1 or ::1 (use an SSH tunnel for remote access).",
+            opts.bind
+        ));
+    }
+
+    let auth_token = generate_auth_token()?;
+    let token_file = write_token_file(&cfg.db_path, &auth_token);
+
     let addr = format!("{}:{}", opts.bind, opts.port);
     let listener = TcpListener::bind(&addr)
         .map_err(|e| format!("Failed to bind web server on {addr}: {e}"))?;
 
-    let display_host = if opts.bind == "0.0.0.0" {
-        "127.0.0.1"
-    } else {
-        opts.bind.as_str()
-    };
-    let url = format!("http://{display_host}:{}", opts.port);
+    let url = format!("http://{}:{}/?token={auth_token}", opts.bind, opts.port);
 
     eprintln!("flocate {APP_VERSION} Web UI listening on {url}");
+    if let Some(ref tf) = token_file {
+        eprintln!("Session token saved (0600): {}", tf.display());
+    }
     eprintln!("Press Ctrl+C to stop.");
 
     if opts.open_browser {
@@ -177,7 +330,7 @@ pub fn run_web_server(
         }
     }
 
-    let state = Arc::new(WebState::new(cfg, opts, preopened));
+    let state = Arc::new(WebState::new(cfg, opts, preopened, auth_token));
     let active_conns = Arc::new(AtomicUsize::new(0));
 
     struct ConnGuard(Arc<AtomicUsize>);
@@ -218,17 +371,42 @@ struct HttpRequest {
     path: String,
     query: String,
     headers: HashMap<String, String>,
+    body: String,
+}
+
+enum ParseOutcome {
+    Empty,
+    Request(HttpRequest),
+    BadRequest,
+    TooLarge,
 }
 
 fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result<()> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
 
-    let Some(req) = parse_http_request(&mut stream)? else {
-        return Ok(());
+    let req = match parse_http_request(&mut stream)? {
+        ParseOutcome::Empty => return Ok(()),
+        ParseOutcome::BadRequest => {
+            return write_response(
+                &mut stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                br#"{"error":"Malformed HTTP request"}"#,
+            );
+        }
+        ParseOutcome::TooLarge => {
+            return write_response(
+                &mut stream,
+                "431 Request Header Fields Too Large",
+                "application/json; charset=utf-8",
+                br#"{"error":"Request headers too large"}"#,
+            );
+        }
+        ParseOutcome::Request(r) => r,
     };
 
-    // DNS rebinding guard: only accept loopback / configured Host headers.
+    // DNS rebinding guard: require a valid loopback Host header (fail-closed).
     if !state.is_host_allowed(req.headers.get("host").map(String::as_str)) {
         return write_response(
             &mut stream,
@@ -239,9 +417,7 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
     }
 
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/") | ("GET", "/index.html") => {
-            write_response(&mut stream, "200 OK", "text/html; charset=utf-8", INDEX_HTML.as_bytes())
-        }
+        // Static SVG brand assets (needed on both login and main views).
         ("GET", "/logo-full.svg") => {
             write_response(&mut stream, "200 OK", "image/svg+xml", LOGO_FULL_SVG.as_bytes())
         }
@@ -251,21 +427,64 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
         ("GET", "/icon.svg") => {
             write_response(&mut stream, "200 OK", "image/svg+xml", ICON_SVG.as_bytes())
         }
+        ("POST", "/auth") => {
+            let params = parse_query_params(&req.body);
+            if let Some(tok) = params.get("token") {
+                if state.is_valid_token(tok) {
+                    return write_auth_redirect(&mut stream, &state.auth_token);
+                }
+            }
+            write_response(
+                &mut stream,
+                "401 Unauthorized",
+                "text/html; charset=utf-8",
+                LOGIN_HTML.as_bytes(),
+            )
+        }
+        ("GET", "/") | ("GET", "/index.html") => {
+            let params = parse_query_params(&req.query);
+            if let Some(tok) = params.get("token") {
+                if state.is_valid_token(tok) {
+                    return write_auth_redirect(&mut stream, &state.auth_token);
+                }
+            }
+            if !state.is_authenticated(&req) {
+                return write_response(
+                    &mut stream,
+                    "401 Unauthorized",
+                    "text/html; charset=utf-8",
+                    LOGIN_HTML.as_bytes(),
+                );
+            }
+            write_response(&mut stream, "200 OK", "text/html; charset=utf-8", INDEX_HTML.as_bytes())
+        }
         ("GET", "/api/stats") => {
+            if !state.is_authenticated(&req) {
+                return write_unauthorized_json(&mut stream);
+            }
             let body = handle_api_stats(state);
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes())
         }
         ("GET", "/api/search") => {
+            if !state.is_authenticated(&req) {
+                return write_unauthorized_json(&mut stream);
+            }
             let params = parse_query_params(&req.query);
             let body = handle_api_search(state, &params);
             write_response(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes())
         }
         ("GET", "/api/preview") => {
+            if !state.is_authenticated(&req) {
+                return write_unauthorized_json(&mut stream);
+            }
             let params = parse_query_params(&req.query);
             let (status, body) = handle_api_preview(state, &params);
             write_response(&mut stream, status, "application/json; charset=utf-8", body.as_bytes())
         }
         ("POST", "/api/open") => {
+            if !state.is_authenticated(&req) {
+                return write_unauthorized_json(&mut stream);
+            }
             let has_header = req
                 .headers
                 .get("x-flocate-action")
@@ -283,6 +502,9 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
             write_response(&mut stream, status, "application/json; charset=utf-8", body.as_bytes())
         }
         ("POST", "/api/reindex") => {
+            if !state.is_authenticated(&req) {
+                return write_unauthorized_json(&mut stream);
+            }
             // CSRF protection: require custom header that browsers never send cross-origin.
             let has_header = req
                 .headers
@@ -308,21 +530,27 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
     }
 }
 
-fn parse_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpRequest>> {
+fn parse_http_request(stream: &mut TcpStream) -> std::io::Result<ParseOutcome> {
     let mut reader = BufReader::new(stream.try_clone()?.take(MAX_HTTP_HEADER_BYTES));
     let mut request_line = String::new();
     let n = reader.read_line(&mut request_line)?;
     if n == 0 {
-        return Ok(None);
+        return Ok(ParseOutcome::Empty);
+    }
+    if !request_line.ends_with('\n') {
+        return Ok(ParseOutcome::TooLarge);
     }
 
     let mut parts = request_line.split_whitespace();
     let Some(method) = parts.next() else {
-        return Ok(None);
+        return Ok(ParseOutcome::BadRequest);
     };
     let Some(target) = parts.next() else {
-        return Ok(None);
+        return Ok(ParseOutcome::BadRequest);
     };
+    if parts.next().is_none() {
+        return Ok(ParseOutcome::BadRequest);
+    }
 
     let (path, query) = match target.split_once('?') {
         Some((p, q)) => (p.to_string(), q.to_string()),
@@ -332,37 +560,88 @@ fn parse_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpRequ
     let mut headers = HashMap::new();
     let mut line = String::new();
     let mut header_count = 0usize;
+    let mut saw_header_end = false;
     loop {
         line.clear();
         let read = reader.read_line(&mut line)?;
-        if read == 0 || line == "\r\n" || line == "\n" {
+        if read == 0 {
             break;
+        }
+        if line == "\r\n" || line == "\n" {
+            saw_header_end = true;
+            break;
+        }
+        if !line.ends_with('\n') {
+            return Ok(ParseOutcome::TooLarge);
         }
         header_count += 1;
         if header_count > 64 {
-            break;
+            return Ok(ParseOutcome::TooLarge);
         }
         if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            let key = k.trim().to_ascii_lowercase();
+            // Reject duplicate Host headers to prevent Host header confusion.
+            if key == "host" && headers.contains_key("host") {
+                return Ok(ParseOutcome::BadRequest);
+            }
+            headers.insert(key, v.trim().to_string());
+        } else {
+            return Ok(ParseOutcome::BadRequest);
         }
     }
 
-    // Drain tiny request body if present (e.g. POST with small Content-Length).
+    if !saw_header_end {
+        if reader.get_ref().limit() == 0 {
+            return Ok(ParseOutcome::TooLarge);
+        }
+        return Ok(ParseOutcome::BadRequest);
+    }
+
+    // Read small request body if present (e.g. `POST /auth` form body).
+    let mut body = String::new();
     if let Some(cl) = headers
         .get("content-length")
         .and_then(|v| v.parse::<usize>().ok())
     {
-        let to_read = cl.min(8192);
-        let mut sink = vec![0u8; to_read];
-        let _ = reader.read_exact(&mut sink);
+        let to_read = cl.min(4096);
+        let mut buf = vec![0u8; to_read];
+        if reader.read_exact(&mut buf).is_ok() {
+            body = String::from_utf8_lossy(&buf).into_owned();
+        }
     }
 
-    Ok(Some(HttpRequest {
+    Ok(ParseOutcome::Request(HttpRequest {
         method: method.to_string(),
         path,
         query,
         headers,
+        body,
     }))
+}
+
+fn write_unauthorized_json(stream: &mut TcpStream) -> std::io::Result<()> {
+    write_response(
+        stream,
+        "401 Unauthorized",
+        "application/json; charset=utf-8",
+        br#"{"error":"Authentication required"}"#,
+    )
+}
+
+fn write_auth_redirect(stream: &mut TcpStream, token: &str) -> std::io::Result<()> {
+    let header = format!(
+        "HTTP/1.1 302 Found\r\n\
+         Location: /\r\n\
+         Set-Cookie: {SESSION_COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path=/\r\n\
+         Content-Length: 0\r\n\
+         Cache-Control: no-store\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         X-Frame-Options: DENY\r\n\
+         Referrer-Policy: no-referrer\r\n\
+         Connection: close\r\n\r\n"
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.flush()
 }
 
 fn write_response(
@@ -379,7 +658,7 @@ fn write_response(
          X-Content-Type-Options: nosniff\r\n\
          X-Frame-Options: DENY\r\n\
          Referrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:\r\n\
+         Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'self'\r\n\
          Connection: close\r\n\r\n",
         body.len()
     );
@@ -873,7 +1152,7 @@ mod tests {
     }
 
     #[test]
-    fn host_guard_allows_loopback_and_rejects_external() {
+    fn host_guard_allows_loopback_and_rejects_external_or_missing() {
         let cfg = RuntimeConfig::resolve(None, vec![], Some(2));
         let st = WebState::new(
             cfg,
@@ -886,11 +1165,53 @@ mod tests {
                 is_system: false,
             },
             None,
+            "test-secret-token".into(),
         );
         assert!(st.is_host_allowed(Some("127.0.0.1:7878")));
         assert!(st.is_host_allowed(Some("localhost:7878")));
         assert!(st.is_host_allowed(Some("[::1]:7878")));
         assert!(!st.is_host_allowed(Some("evil.example.com:7878")));
+        assert!(!st.is_host_allowed(None));
+    }
+
+    #[test]
+    fn session_auth_validates_cookie_and_header() {
+        let cfg = RuntimeConfig::resolve(None, vec![], Some(2));
+        let st = WebState::new(
+            cfg,
+            WebServerOptions {
+                bind: "127.0.0.1".into(),
+                port: 7878,
+                open_browser: false,
+                no_check: false,
+                enforce_visibility: false,
+                is_system: false,
+            },
+            None,
+            "s3cr3t-token".into(),
+        );
+
+        let mk_req = |headers: HashMap<String, String>| HttpRequest {
+            method: "GET".into(),
+            path: "/api/stats".into(),
+            query: String::new(),
+            headers,
+            body: String::new(),
+        };
+
+        assert!(!st.is_authenticated(&mk_req(HashMap::new())));
+
+        let mut h_cookie = HashMap::new();
+        h_cookie.insert("cookie".into(), "foo=bar; flocate_session=s3cr3t-token".into());
+        assert!(st.is_authenticated(&mk_req(h_cookie)));
+
+        let mut h_bad = HashMap::new();
+        h_bad.insert("cookie".into(), "flocate_session=wrong".into());
+        assert!(!st.is_authenticated(&mk_req(h_bad)));
+
+        let mut h_hdr = HashMap::new();
+        h_hdr.insert("x-flocate-token".into(), "s3cr3t-token".into());
+        assert!(st.is_authenticated(&mk_req(h_hdr)));
     }
 
     #[test]
@@ -900,6 +1221,10 @@ mod tests {
         let root = base.join("root");
         let db = base.join("index.floc");
         fs::create_dir_all(root.join("etc/nginx")).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
+        }
         fs::write(
             root.join("etc/nginx/nginx.conf"),
             "events {}\nhttp {\n    listen 8080;\n}\n",
@@ -918,6 +1243,7 @@ mod tests {
                 is_system: false,
             },
             None,
+            "test-token".into(),
         );
 
         // Before indexing: ready=false
@@ -982,6 +1308,7 @@ mod tests {
                 is_system: false,
             },
             None,
+            "test-token".into(),
         );
         let (ocode, obody) = handle_api_open(
             &open_st,
@@ -1022,5 +1349,25 @@ mod tests {
         );
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("root"));
+    }
+
+    #[test]
+    fn refuses_non_loopback_bind() {
+        let mut cfg = RuntimeConfig::resolve(None, vec![], Some(2));
+        cfg.is_root = false;
+        let res = run_web_server(
+            cfg,
+            WebServerOptions {
+                bind: "0.0.0.0".into(),
+                port: 0,
+                open_browser: false,
+                no_check: false,
+                enforce_visibility: false,
+                is_system: false,
+            },
+            None,
+        );
+        assert!(res.is_err());
+        assert!(res.unwrap_err().contains("non-loopback"));
     }
 }

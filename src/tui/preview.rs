@@ -9,6 +9,8 @@ use crate::classify::TypeFlags;
 use crate::output::{format_bytes, format_timestamp_local, sanitize_for_terminal};
 
 const MAX_PREVIEW_BYTES: usize = 8 * 1024;
+const MAX_FOCUS_PREVIEW_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_PREVIEW_LINE_BYTES: usize = 4 * 1024;
 const MAX_PREVIEW_LINES: usize = 48;
 const MAX_DIR_ITEMS: usize = 40;
 
@@ -190,23 +192,30 @@ fn read_file_preview(path: &Path, focus_line: Option<usize>) -> (Vec<String>, Op
 
     if let Some(target_line) = focus_line {
         let start_line = target_line.saturating_sub(5).max(1);
-        let end_line = start_line + MAX_PREVIEW_LINES;
-        let mut reader = BufReader::new(file);
+        let end_line = start_line.saturating_add(MAX_PREVIEW_LINES);
+        let mut reader = BufReader::new(file.take(MAX_FOCUS_PREVIEW_BYTES));
+
+        // Probe first bytes for binary NUL before scanning any lines (safe even on multi-GB files with no '\n').
+        match reader.fill_buf() {
+            Ok([]) => return (vec!["(empty file)".to_string()], None),
+            Ok(probe) if probe[..probe.len().min(512)].contains(&0) => {
+                return (vec!["Binary file — no text preview available.".to_string()], None);
+            }
+            Ok(_) => {}
+            Err(e) => return (vec![format!("Read error: {e}")], None),
+        }
+
         let mut raw = Vec::new();
         let mut lines = Vec::new();
         let mut hl_idx = None;
         let mut cur_line = 0usize;
 
         while cur_line < end_line {
-            raw.clear();
-            let Ok(n) = reader.read_until(b'\n', &mut raw) else {
+            let Ok(read_any) = read_line_bounded(&mut reader, &mut raw, MAX_PREVIEW_LINE_BYTES) else {
                 break;
             };
-            if n == 0 {
+            if !read_any {
                 break;
-            }
-            if cur_line == 0 && raw[..raw.len().min(512)].contains(&0) {
-                return (vec!["Binary file — no text preview available.".to_string()], None);
             }
             cur_line += 1;
             if cur_line >= start_line {
@@ -256,6 +265,34 @@ fn read_file_preview(path: &Path, focus_line: Option<usize>) -> (Vec<String>, Op
         lines.push("(no printable lines)".to_string());
     }
     (lines, None)
+}
+
+/// Read one `\n`-terminated line into `out`, retaining at most `max_bytes` while draining
+/// any remaining bytes of an overlong line so memory usage stays strictly O(1).
+fn read_line_bounded<R: BufRead>(
+    reader: &mut R,
+    out: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<bool> {
+    out.clear();
+    let mut read_any = false;
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            return Ok(read_any);
+        }
+        read_any = true;
+        if let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+            let take = (nl + 1).min(max_bytes.saturating_sub(out.len()));
+            out.extend_from_slice(&buf[..take]);
+            reader.consume(nl + 1);
+            return Ok(true);
+        }
+        let take = buf.len().min(max_bytes.saturating_sub(out.len()));
+        out.extend_from_slice(&buf[..take]);
+        let consumed = buf.len();
+        reader.consume(consumed);
+    }
 }
 
 pub fn format_mode(mode: u32) -> String {
@@ -324,6 +361,21 @@ mod tests {
         fb.write_all(b"\x7fELF\x02\x01\x01\x00\x00\x00").unwrap();
         let prev_bin = build_preview(bin_path.as_os_str().as_bytes(), TypeFlags::BIN);
         assert!(prev_bin.body_lines[0].contains("Binary file"));
+
+        // Focus-line preview must handle usize::MAX without overflow and binary files without OOM
+        let prev_max = build_preview_at_line(
+            text_path.as_os_str().as_bytes(),
+            TypeFlags::CONF,
+            Some(usize::MAX),
+        );
+        assert!(!prev_max.body_lines.is_empty());
+
+        let prev_bin_focus = build_preview_at_line(
+            bin_path.as_os_str().as_bytes(),
+            TypeFlags::BIN,
+            Some(1),
+        );
+        assert!(prev_bin_focus.body_lines[0].contains("Binary file"));
 
         let _ = fs::remove_dir_all(&dir);
     }

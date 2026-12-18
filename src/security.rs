@@ -4,7 +4,7 @@ use std::fs::OpenOptions;
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 
-use crate::index::format::{EntryRecord, IndexError, IndexFile};
+use crate::index::format::{EntryRecord, IndexError, IndexFile, NO_PARENT};
 use crate::output::exists_lstat;
 
 /// Hardcoded path to the optional root-built system index.
@@ -99,9 +99,28 @@ pub fn is_dir_accessible(dir_path: &[u8]) -> bool {
     unsafe { libc::access(c_path.as_ptr(), libc::R_OK | libc::X_OK) == 0 }
 }
 
+/// Returns true if the current unprivileged user can read and traverse `dir_path` AND every
+/// ancestor directory along `dir_path` (prevents leaking names beneath `0711` execute-only dirs).
+pub fn is_dir_chain_accessible_path(dir_path: &[u8]) -> bool {
+    if !is_dir_accessible(dir_path) {
+        return false;
+    }
+    // Check all ancestor prefixes (e.g. `/a`, `/a/b` for `/a/b/c`).
+    let mut i = 1usize;
+    while i < dir_path.len() {
+        if dir_path[i] == b'/' {
+            if !is_dir_accessible(&dir_path[..i]) {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Per-search visibility cache ensuring an unprivileged user reading a shared root index
-/// only sees entries whose parent directory they can list/traverse (`access(R_OK|X_OK)`)
-/// and whose path resolves via `lstat(2)` under their real credentials.
+/// only sees entries whose parent directory AND every ancestor directory they can list/traverse
+/// (`access(R_OK|X_OK)`), and whose path resolves via `lstat(2)` under their real credentials.
 #[derive(Default)]
 pub struct VisibilityChecker {
     dir_cache: HashMap<u32, bool>,
@@ -114,16 +133,32 @@ impl VisibilityChecker {
         entry: &EntryRecord,
         full_path: &[u8],
     ) -> bool {
-        let dir_id = entry.dir_id;
-        let dir_ok = *self.dir_cache.entry(dir_id).or_insert_with(|| {
-            index
-                .dir_path(dir_id)
-                .is_some_and(is_dir_accessible)
-        });
-        if !dir_ok {
+        if !self.is_dir_visible(index, entry.dir_id, 0) {
             return false;
         }
         exists_lstat(full_path)
+    }
+
+    fn is_dir_visible(&mut self, index: &IndexFile, dir_id: u32, depth: usize) -> bool {
+        if let Some(&cached) = self.dir_cache.get(&dir_id) {
+            return cached;
+        }
+        if depth > 256 {
+            return false;
+        }
+        let Some(rec) = index.dirs().get(dir_id as usize) else {
+            return false;
+        };
+        let visible = if rec.parent_id != NO_PARENT && rec.parent_id != dir_id {
+            self.is_dir_visible(index, rec.parent_id, depth + 1)
+                && index.dir_path(dir_id).is_some_and(is_dir_accessible)
+        } else {
+            index
+                .dir_path(dir_id)
+                .is_some_and(is_dir_chain_accessible_path)
+        };
+        self.dir_cache.insert(dir_id, visible);
+        visible
     }
 }
 
@@ -154,6 +189,15 @@ mod tests {
             assert!(!is_dir_accessible(priv_dir.as_os_str().as_bytes()));
             // Restore permissions before cleanup
             fs::set_permissions(&priv_dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+            // Execute-only (0o711) ancestor with readable (0o755) child must be rejected
+            let exec_only_parent = base.join("exec_only");
+            let child_0755 = exec_only_parent.join("hidden_child");
+            fs::create_dir_all(&child_0755).unwrap();
+            fs::set_permissions(&child_0755, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(&exec_only_parent, fs::Permissions::from_mode(0o111)).unwrap();
+            assert!(!is_dir_chain_accessible_path(child_0755.as_os_str().as_bytes()));
+            fs::set_permissions(&exec_only_parent, fs::Permissions::from_mode(0o700)).unwrap();
         }
 
         let _ = fs::remove_dir_all(&base);

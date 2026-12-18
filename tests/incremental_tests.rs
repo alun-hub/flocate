@@ -23,6 +23,7 @@ impl TempDir {
         ));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
         Self(p)
     }
 }

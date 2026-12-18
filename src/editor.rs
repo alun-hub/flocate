@@ -1,6 +1,7 @@
 use std::env;
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, Metadata, OpenOptions};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -64,6 +65,7 @@ pub fn build_editor_command(
             "vim" | "nvim" | "vi" | "nano" | "emacs" | "emacsclient" | "micro" | "joe"
             | "less" | "gedit" | "gnome-text-editor" => {
                 cmd.arg(format!("+{ln}"));
+                cmd.arg("--");
                 cmd.arg(path);
             }
             "code" | "codium" | "code-insiders" => {
@@ -71,11 +73,13 @@ pub fn build_editor_command(
                 cmd.arg(path_with_line(path, ln));
             }
             "hx" | "helix" | "zed" | "subl" | "sublime_text" => {
+                cmd.arg("--");
                 cmd.arg(path_with_line(path, ln));
             }
             "kate" | "kwrite" => {
                 cmd.arg("-l");
                 cmd.arg(ln.to_string());
+                cmd.arg("--");
                 cmd.arg(path);
             }
             _ => {
@@ -83,7 +87,17 @@ pub fn build_editor_command(
             }
         }
     } else {
-        cmd.arg(path);
+        match base_name.as_str() {
+            "vim" | "nvim" | "vi" | "nano" | "emacs" | "emacsclient" | "micro" | "joe"
+            | "less" | "gedit" | "gnome-text-editor" | "kate" | "kwrite" | "hx" | "helix"
+            | "zed" | "subl" | "sublime_text" | "code" | "codium" | "code-insiders" => {
+                cmd.arg("--");
+                cmd.arg(path);
+            }
+            _ => {
+                cmd.arg(path);
+            }
+        }
     }
 
     Ok((cmd, base_name))
@@ -95,10 +109,33 @@ fn path_with_line(path: &Path, line: usize) -> OsString {
     os
 }
 
-fn ensure_regular_file(path: &Path) -> Result<(), String> {
+fn ensure_regular_file(path: &Path) -> Result<Metadata, String> {
     let meta = fs::metadata(path).map_err(|e| format!("Cannot access file: {e}"))?;
     if !meta.is_file() {
         return Err("Only files can be opened in the editor.".to_string());
+    }
+    Ok(meta)
+}
+
+/// Block launching desktop launchers, AppImages, and executable binaries through the generic
+/// `xdg-open` fallback so `/api/open` does not inadvertently execute arbitrary handlers.
+fn ensure_safe_for_xdg_open(path: &Path, meta: &Metadata) -> Result<(), String> {
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        let lower = ext.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "desktop" | "directory" | "appimage" | "exe" | "msi" | "jar" | "url" | "webloc"
+        ) {
+            return Err(format!(
+                "Refusing to launch '.{lower}' via xdg-open; configure [editor] gui in config.toml."
+            ));
+        }
+    }
+    if (meta.permissions().mode() & 0o111) != 0 {
+        return Err(
+            "Refusing to open executable file via xdg-open; configure [editor] gui in config.toml."
+                .to_string(),
+        );
     }
     Ok(())
 }
@@ -109,7 +146,7 @@ pub fn open_in_cli_editor(
     path: &Path,
     line: Option<usize>,
 ) -> Result<(), String> {
-    ensure_regular_file(path)?;
+    let _ = ensure_regular_file(path)?;
     let spec = resolve_cli_editor(cfg);
     let (mut cmd, name) = build_editor_command(&spec, path, line)?;
 
@@ -143,9 +180,12 @@ pub fn open_in_gui_editor(
     path: &Path,
     line: Option<usize>,
 ) -> Result<String, String> {
-    ensure_regular_file(path)?;
+    let meta = ensure_regular_file(path)?;
     let spec = resolve_gui_editor(cfg);
     let (mut cmd, name) = build_editor_command(&spec, path, line)?;
+    if name == "xdg-open" {
+        ensure_safe_for_xdg_open(path, &meta)?;
+    }
 
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -187,7 +227,7 @@ mod tests {
             .get_args()
             .map(|a| a.to_str().unwrap())
             .collect();
-        assert_eq!(args, vec!["+42", "/etc/nginx/nginx.conf"]);
+        assert_eq!(args, vec!["+42", "--", "/etc/nginx/nginx.conf"]);
 
         let (cmd_code, _) = build_editor_command("code", p, Some(42)).unwrap();
         let args_code: Vec<&str> = cmd_code
@@ -202,5 +242,31 @@ mod tests {
             .map(|a| a.to_str().unwrap())
             .collect();
         assert_eq!(args_xdg, vec!["/etc/nginx/nginx.conf"]);
+    }
+
+    #[test]
+    fn xdg_open_blocks_desktop_launchers_and_executables() {
+        let dir = std::env::temp_dir().join(format!("flocate-ed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let desktop = dir.join("evil.desktop");
+        fs::write(&desktop, "[Desktop Entry]\nExec=id\n").unwrap();
+        let meta_d = fs::metadata(&desktop).unwrap();
+        assert!(ensure_safe_for_xdg_open(&desktop, &meta_d).is_err());
+
+        let bin = dir.join("script.sh");
+        fs::write(&bin, "#!/bin/sh\necho hi\n").unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let meta_b = fs::metadata(&bin).unwrap();
+        assert!(ensure_safe_for_xdg_open(&bin, &meta_b).is_err());
+
+        let txt = dir.join("notes.txt");
+        fs::write(&txt, "hello").unwrap();
+        fs::set_permissions(&txt, fs::Permissions::from_mode(0o644)).unwrap();
+        let meta_t = fs::metadata(&txt).unwrap();
+        assert!(ensure_safe_for_xdg_open(&txt, &meta_t).is_ok());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

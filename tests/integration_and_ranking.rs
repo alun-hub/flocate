@@ -27,6 +27,7 @@ impl TempDir {
         let path = std::env::temp_dir().join(format!("flocate-test-{prefix}-{pid}-{seq}"));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         Self { path }
     }
 }

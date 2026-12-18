@@ -411,6 +411,10 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let root = dir.join("root");
         fs::create_dir_all(root.join("etc/nginx")).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        }
         fs::create_dir_all(root.join("bin")).unwrap();
 
         let mut f1 = File::create(root.join("etc/nginx/nginx.conf")).unwrap();

@@ -1,8 +1,9 @@
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
 use std::mem::size_of;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -285,7 +286,7 @@ impl IndexBuilder {
             Some(p) if !p.as_os_str().is_empty() => p,
             _ => Path::new("."),
         };
-        fs::create_dir_all(parent)?;
+        ensure_safe_parent_dir(parent)?;
 
         let pid = std::process::id();
         let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -302,6 +303,7 @@ impl IndexBuilder {
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
                 .open(&tmp_path)?;
             file.write_all(&bytes)?;
             file.sync_all()?;
@@ -572,6 +574,35 @@ fn validate_section(
     Ok(())
 }
 
+/// Ensure `parent` exists; if it is located under world-writable `/tmp`, create it with
+/// mode `0700` and verify via `lstat` that it is a real directory owned by `geteuid()` without
+/// group/other permissions (blocking pre-creation and symlink hijacking in `/tmp`).
+pub(crate) fn ensure_safe_parent_dir(parent: &Path) -> io::Result<()> {
+    let raw = parent.as_os_str().as_bytes();
+    let in_tmp = raw.starts_with(b"/tmp/");
+    if in_tmp {
+        DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
+        let meta = fs::symlink_metadata(parent)?;
+        let euid = unsafe { libc::geteuid() };
+        let egid = unsafe { libc::getegid() };
+        let world_writable = (meta.mode() & 0o002) != 0;
+        let other_group_writable = meta.gid() != egid && (meta.mode() & 0o020) != 0;
+        if !meta.file_type().is_dir() || meta.uid() != euid || world_writable || other_group_writable
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "Refusing to use temporary directory {} with unsafe ownership or writable permissions",
+                    parent.display()
+                ),
+            ));
+        }
+        Ok(())
+    } else {
+        fs::create_dir_all(parent)
+    }
+}
+
 /// Exclusive `flock` guard for serializing index updates.
 pub struct UpdateLock {
     _file: File,
@@ -580,13 +611,14 @@ pub struct UpdateLock {
 impl UpdateLock {
     pub fn acquire(lock_path: &Path) -> Result<Self, IndexError> {
         if let Some(parent) = lock_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)?;
+            ensure_safe_parent_dir(parent)?;
         }
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .open(lock_path)?;
 
         use std::os::unix::io::AsRawFd;
@@ -670,5 +702,16 @@ mod tests {
         assert_eq!(timespec_to_ns(i64::MAX, 999_999_999), i64::MAX);
         assert_eq!(timespec_to_ns(i64::MIN, 0), i64::MIN);
         assert_eq!(timespec_to_ns(10, 5), 10_000_000_005);
+    }
+
+    #[test]
+    fn rejects_world_writable_tmp_parent_dir() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Path::new("/tmp").join(format!("flocate-unsafe-tmp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(ensure_safe_parent_dir(&dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
