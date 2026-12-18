@@ -1,0 +1,67 @@
+#compdef flocate
+
+autoload -U is-at-least
+
+_flocate() {
+    typeset -A opt_args
+    typeset -a _arguments_options
+    local ret=1
+
+    if is-at-least 5.2; then
+        _arguments_options=(-s -S -C)
+    else
+        _arguments_options=(-s -C)
+    fi
+
+    local context curcontext="$curcontext" state line
+    _arguments "${_arguments_options[@]}" : \
+'*--root=[Custom root directories for a standalone index (requires --db)]:PATH:_files' \
+'--config=[Path to config file (default\: ~/.config/flocate/config.toml or /etc/flocate/config.toml)]:PATH:_files' \
+'--completions=[Generate shell completion script (bash, zsh, fish) and print to stdout]:SHELL:(bash elvish fish powershell zsh)' \
+'--db=[Path to index file]:PATH:_files' \
+'--threads=[Number of parallel threads during indexing]:N:_default' \
+'*-t+[Filter by file type (e.g. conf, bin, lib, dir — comma-separated)]:TYPES:_default' \
+'*--type=[Filter by file type (e.g. conf, bin, lib, dir — comma-separated)]:TYPES:_default' \
+'-d+[Restrict search to a directory (absolute prefix or substring)]:DIR:_default' \
+'--dir=[Restrict search to a directory (absolute prefix or substring)]:DIR:_default' \
+'-m+[Match level\: exact, substring, fuzzy, or typo/broad (default\: broad)]:MODE:_default' \
+'--mode=[Match level\: exact, substring, fuzzy, or typo/broad (default\: broad)]:MODE:_default' \
+'-g+[Search text inside matching files (skips binaries, media, archives, and >2 MiB files)]:TEXT:_default' \
+'--grep=[Search text inside matching files (skips binaries, media, archives, and >2 MiB files)]:TEXT:_default' \
+'*--exclude=[Exclude paths or filenames containing this pattern]:PATTERN:_default' \
+'-n+[Maximum number of hits to show (default 25 in TTY, unlimited when piped)]:N:_default' \
+'--limit=[Maximum number of hits to show (default 25 in TTY, unlimited when piped)]:N:_default' \
+'--bind=[Override bind address for --web (default\: 127.0.0.1)]:ADDR:_default' \
+'--port=[Override listen port for --web (default\: 7878)]:PORT:_default' \
+'--update[Update the search index]' \
+'--full[Force a full reindex (used with --update)]' \
+'--system[Search the shared root-built system index (/var/cache/flocate/index.floc) with visibility filtering]' \
+'--stats[Show index statistics]' \
+'-0[NUL-separated raw output for scripts (xargs -0)]' \
+'--print0[NUL-separated raw output for scripts (xargs -0)]' \
+'--plain[Print plain paths without colors or badges]' \
+'--no-check[Skip lstat existence checks before displaying results]' \
+'-i[Launch interactive TUI (draws on /dev/tty, writes selected path to stdout)]' \
+'--interactive[Launch interactive TUI (draws on /dev/tty, writes selected path to stdout)]' \
+'--web[Start the local Web UI server on 127.0.0.1 (configurable via \[web\] in config.toml)]' \
+'--web-if-enabled[Start the Web UI only if \`\[web\] enabled = true\` in config.toml (for systemd services)]' \
+'--open[Open the Web UI in the default browser when starting --web]' \
+'-h[Print help]' \
+'--help[Print help]' \
+'-V[Print version]' \
+'--version[Print version]' \
+'*::query -- Search terms, inline filters (@conf, !bak), or quoted phrases ("my file"):_default' \
+&& ret=0
+}
+
+(( $+functions[_flocate_commands] )) ||
+_flocate_commands() {
+    local commands; commands=()
+    _describe -t commands 'flocate commands' commands "$@"
+}
+
+if [ "$funcstack[1]" = "_flocate" ]; then
+    _flocate "$@"
+else
+    compdef _flocate flocate
+fi

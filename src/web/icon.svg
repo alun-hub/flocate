@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="flocate" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <title>flocate</title>
+  <path stroke="#8b93a7" stroke-width="8" d="M45 45L57 57"/>
+  <circle cx="27" cy="27" r="22" stroke="#ffb020" stroke-width="7"/>
+  <path stroke="#6c7bff" stroke-width="6" d="M25 38V22a6 6 0 0 1 6-6h2M19 27H32"/>
+</svg>

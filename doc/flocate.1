@@ -1,0 +1,271 @@
+.TH FLOCATE 1 "2026-12-18" "flocate 0.5" "User Commands"
+.SH NAME
+flocate \- fast fuzzy filesystem locator with typo tolerance, file type classification, content grep, and interactive TUI
+.SH SYNOPSIS
+.B flocate
+.RI [ OPTIONS ]
+.RI [ QUERY .\|.\|.]
+.br
+.B flocate
+.B \-\-update
+.RB [ \-\-full ]
+.RB [ \-\-root
+.I PATH
+.B \-\-db
+.IR PATH ]
+.br
+.B flocate
+.B \-\-stats
+.RB [ \-\-db
+.IR PATH ]
+.br
+.B flocate
+.B \-\-completions
+.I SHELL
+.SH DESCRIPTION
+.B flocate
+is a standalone, zero-copy memory-mapped replacement for
+.BR locate (1)
+written in Rust. It indexes filesystem paths and lightweight metadata into a compact binary index
+.RI ( index.floc )
+and supports case-insensitive multi-term search, spaces in filenames, subword Damerau-Levenshtein typo tolerance, file type classification, index-guided parallel content grep, and an interactive terminal UI.
+.PP
+When invoked with no query arguments in an interactive terminal,
+.B flocate
+launches the TUI on
+.IR /dev/tty .
+When output is piped, it emits raw path bytes without colors or the default 25-result limit.
+.SH OPTIONS
+.TP
+.B \-\-update
+Update the search index incrementally by comparing directory
+.RI ( dev_id ", " inode ", " mtime ", " ctime )
+metadata against the existing index. Falls back to a full scan automatically if configuration rules or roots change.
+.TP
+.B \-\-full
+Force a full directory scan when used with
+.BR \-\-update .
+.TP
+.BI \-\-root " PATH"
+Specify one or more custom root directories for a standalone index. Requires
+.B \-\-db
+to prevent accidentally overwriting the default index.
+.TP
+.BI \-\-config " PATH"
+Use an explicit TOML configuration file instead of
+.I ~/.config/flocate/config.toml
+(user) or
+.I /etc/flocate/config.toml
+(root).
+.TP
+.BI \-\-db " PATH"
+Use an explicit index file path.
+.TP
+.B \-\-system
+Search the shared root-built system index
+.RI ( /var/cache/flocate/index.floc ).
+When invoked by a non-root user, privileges are dropped permanently immediately after opening the index and directory visibility checks
+.RI ( access (2)
++
+.IR lstat (2))
+are strictly enforced regardless of
+.BR \-\-no\-check .
+.TP
+.BI \-\-threads " N"
+Override the number of parallel indexing threads.
+.TP
+.B \-\-stats
+Print index statistics (size, creation timestamp, format version, roots, directory/entry counts, and file type breakdown).
+.TP
+.BI \-t ", " \-\-type " TYPES"
+Filter results by file type (comma-separated or repeatable):
+.BR dir ", " link ", " bin ", " conf ", " lib ", " script ", " log ", " code ", " doc ", " archive ", " media .
+.TP
+.BI \-d ", " \-\-dir " DIR"
+Restrict results to paths under an absolute directory prefix or containing a directory substring.
+.TP
+.BI \-m ", " \-\-mode " MODE"
+Set maximum match fuzziness:
+.B exact
+(exact filename or stem),
+.B substring
+(exact + prefix + substring),
+.B fuzzy
+(+ compact subsequence), or
+.B typo
+/
+.B broad
+(default, includes subword typo tolerance).
+.TP
+.BI \-g ", " \-\-grep " TEXT"
+Search text inside matching files using SIMD-accelerated parallel scanning. Automatically skips directories, symlinks, compiled binaries, libraries, archives, media, and files larger than 2 MiB, scanning clean directories before noisy directories.
+.TP
+.BI \-\-exclude " PATTERN"
+Exclude paths or filenames containing
+.I PATTERN
+(case-insensitive). Repeatable.
+.TP
+.BI \-n ", " \-\-limit " N"
+Maximum number of results to display (default 25 in a terminal, unlimited when piped).
+.TP
+.BR \-0 ", " \-\-print0
+Terminate output paths with a NUL byte for safe use with
+.BR xargs (1)
+.BR \-0 .
+.TP
+.B \-\-plain
+Emit raw uncolored paths even in a terminal.
+.TP
+.B \-\-no\-check
+Skip lazy
+.BR lstat (2)
+existence verification before displaying results (ignored for non-root
+.B \-\-system
+queries).
+.TP
+.BR \-i ", " \-\-interactive
+Launch the interactive TUI rendered on
+.IR /dev/tty .
+Pressing Enter restores the terminal and prints the selected path to stdout, making
+.B cd "$(flocate \-i)"
+work seamlessly.
+.TP
+.B \-\-web
+Start the local browser-based Web UI server (default:
+.IR http://127.0.0.1:7878 ),
+providing the same Google-style search experience, file type pills, match modes, content grep, and live preview in a web browser. Automatically hot-reloads the index when updated.
+.TP
+.B \-\-web\-if\-enabled
+Used by
+.IR flocate\-web.service :
+starts the Web UI only when
+.B "[web] enabled = true"
+is set in
+.IR config.toml ;
+otherwise exits cleanly with status 0.
+.TP
+.BI \-\-bind " ADDR"
+Override the Web UI bind address (default
+.BR 127.0.0.1 ).
+.TP
+.BI \-\-port " PORT"
+Override the Web UI TCP port (default
+.BR 7878 ).
+.TP
+.B \-\-open
+Open the Web UI URL in the default browser via
+.BR xdg\-open (1)
+when starting
+.BR \-\-web .
+.TP
+.BI \-\-completions " SHELL"
+Generate shell completions for
+.BR bash ", " zsh ", or " fish
+and print them to stdout.
+.SH INLINE QUERY SYNTAX
+.TP
+.BI @ type
+Filter by file type inline (e.g.
+.BR @conf ", " @bin ", " @lib ).
+.TP
+.BI ! pattern
+Exclude matching paths/names inline (use
+.B \-\-exclude
+in shells where
+.B !
+triggers history expansion).
+.TP
+.BI / text
+In the TUI search bar, everything after a leading
+.B /
+switches to index-guided content grep inside matched text files (e.g.
+.BR "@conf /worker_processes" ).
+.TP
+.BI """" phrase """"
+Quoted arguments containing spaces match as a phrase (e.g.
+.BR "flocate ""my file""" ).
+.SH TUI KEYBINDINGS
+.TP
+.B Enter
+Restore terminal and print selected path to stdout (exit code 0).
+.TP
+.B Esc / Ctrl+C
+Cancel and exit without printing (exit code 1).
+.TP
+.B Up / Down / Ctrl+K / Ctrl+J / PgUp / PgDn
+Navigate result list.
+.TP
+.B Tab / Shift+Tab / Alt+1..8
+Switch file type filter pill.
+.TP
+.B F3 / Ctrl+F / Alt+E / Alt+S / Alt+F / Alt+B
+Cycle or jump directly to match fuzziness mode (Exact, Substring, Fuzzy, Broad).
+.TP
+.B Alt+Down / Alt+Up / Ctrl+Down / Ctrl+Up / F4
+Jump selection directly to the next or previous match tier (Exact -> Prefix -> Substring -> Fuzzy -> Typo).
+.TP
+.B Ctrl+G
+Toggle inline
+.B /
+content grep mode.
+.TP
+.B Ctrl+E
+Open the selected file in the configured CLI editor
+.RI ( "[editor] cli"
+in
+.IR config.toml ,
+falling back to
+.BR $EDITOR ", " $VISUAL ", or " vi ),
+jumping to the matched line for content grep hits and resuming the TUI when the editor exits. Directories are not opened. In the Web UI,
+.B Ctrl+E
+and the Open buttons launch the configured graphical editor
+.RI ( "[editor] gui" ,
+falling back to
+.BR xdg\-open (1)).
+.TP
+.B F2 / Ctrl+O
+Toggle preview pane (shows metadata, directory listing, or file text preview centered on the grepped line).
+.TP
+.B Ctrl+U / Ctrl+W
+Clear input or delete previous word.
+.SH FILES
+.TP
+.I ~/.cache/flocate/index.floc
+Default per-user search index (mode 0600, indexes
+.B $HOME
+by default).
+.TP
+.I /var/cache/flocate/index.floc
+Default root/system search index (indexes
+.B /
+excluding pseudo, network, and duplicate bind mounts).
+.TP
+.I ~/.config/flocate/config.toml
+Per-user configuration file.
+.TP
+.I /etc/flocate/config.toml
+System-wide configuration file.
+.SH EXIT STATUS
+.TP
+.B 0
+One or more matches found (or update/stats/completions succeeded).
+.TP
+.B 1
+No matches found (or TUI cancelled via Esc/Ctrl+C).
+.TP
+.B 2
+Usage, configuration, index, or I/O error.
+.SH EXAMPLES
+.nf
+flocate \-\-update
+flocate ngnix @conf
+flocate etc ngnix conf
+flocate "my file" \-n 50
+flocate @conf \-d /etc \-g listen
+flocate \-0 ngnix | xargs \-0 ls \-l
+cd "$(flocate \-i \-t dir)"
+.fi
+.SH SEE ALSO
+.BR locate (1),
+.BR plocate (1),
+.BR find (1)

@@ -1,0 +1,63 @@
+# Example configuration for flocate
+# User:   ~/.config/flocate/config.toml
+# System: /etc/flocate/config.toml
+#
+# Changes to rules or roots automatically update `rules_hash`
+# and trigger a full reindex on the next `flocate --update`.
+
+# Root directories to index (default: $HOME for user, / for root).
+# roots = ["~", "/etc", "/usr/local"]
+
+# Custom index file path (optional).
+# db_path = "~/.cache/flocate/index.floc"
+
+# Number of parallel indexing threads (default: CPU count, clamped 2..16).
+# threads = 8
+
+# Skip Btrfs snapshot directories (.snapshots, @snapshots).
+skip_snapshots = true
+
+[exclude]
+# Extra directories to skip completely:
+# - Absolute paths ("/mnt/backup" or "~/VirtualBox VMs") exclude that subtree.
+# - Bare directory names ("SteamLibrary") exclude matching directories anywhere.
+paths = []
+
+# Extra filesystem types to exclude in addition to built-in defaults.
+fs_types = []
+
+# Filesystem types excluded by default that you want to allow (e.g. ["nfs", "tmpfs"]).
+allow_fs_types = []
+
+[noise]
+# Noisy directories remain indexed but receive a ranking penalty during search.
+# level1 = mild, level2 = medium, level3 = high, clean = no penalty.
+level1 = []
+level2 = []
+level3 = []
+clean = []
+
+[types]
+# Extra file extensions per type (case-insensitive, leading dot optional).
+# Available types: dir, link, bin, conf, lib, script, log, code, doc, archive, media
+# conf = ["hcl", "nix"]
+# code = ["astro", "gleam"]
+# doc = ["adoc"]
+
+[web]
+# Set to true to enable the local Web UI when running `flocate-web.service` (`--web-if-enabled`).
+enabled = false
+# Loopback address to bind to (recommended: 127.0.0.1).
+bind = "127.0.0.1"
+# Listen port (http://127.0.0.1:7878).
+port = 7878
+# Automatically open the browser when starting `flocate --web` manually.
+open_browser = false
+
+[editor]
+# CLI editor used by TUI when pressing Ctrl+E on a file.
+# Fallback order if unset: $EDITOR -> $VISUAL -> vi.
+# cli = "nvim"
+# Graphical editor used by the Web UI when clicking "Open" or pressing Ctrl+E on a file.
+# Fallback if unset: xdg-open (your desktop environment's default handler).
+# gui = "code"

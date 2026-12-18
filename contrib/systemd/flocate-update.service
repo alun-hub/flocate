@@ -1,0 +1,20 @@
+[Unit]
+Description=Update flocate system-wide search index
+Documentation=man:flocate(1)
+ConditionACPower=true
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flocate --update
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+OOMPolicy=continue
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CacheDirectory=flocate
+CacheDirectoryMode=0700

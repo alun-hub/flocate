@@ -1,0 +1,9 @@
+[Unit]
+Description=Update flocate user search index
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/flocate --update
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20

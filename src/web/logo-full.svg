@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 28 860 146" role="img" aria-label="fuzzy locate" fill="none" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+  <title>fuzzy locate</title>
+  <path stroke="#6c7bff" d="M34 143V66a24 24 0 0 1 24-24h3M17 84H56"/>
+  <path stroke="#8b93a7" d="M91 77V116a27 27 0 0 0 54 0V77M145 77V143"/>
+  <path stroke="#8b93a7" d="M173 77H217L173 143H217"/>
+  <path stroke="#8b93a7" d="M245 77H289L245 143H289"/>
+  <path stroke="#8b93a7" d="M312 77L339 139M366 77L331 160"/>
+  <g transform="translate(330)">
+  <path stroke="#ff5d73" d="M89 42V143"/>
+  <!-- The o is a magnifying glass -->
+  <path stroke="#8b93a7" stroke-width="15" d="M172 134l19 19"/>
+  <circle stroke="#ffb020" cx="148" cy="110" r="33"/>
+  <path stroke="#ffb020" stroke-width="5" opacity=".6" d="M133 108a15 15 0 0 1 13-13"/>
+  <path stroke="#b06cff" d="M268.5 87.9A33 33 0 1 0 268.5 132.1"/>
+  <g stroke="#22c08a"><circle cx="328" cy="110" r="33"/><path d="M361 77V143"/></g>
+  <path stroke="#ff5d73" d="M404 52V119a24 24 0 0 0 24 24h2M390 84H427"/>
+  <path stroke="#25b8e6" d="M453 110H519A33 33 0 1 0 510.5 132.1"/>
+  </g>
+</svg>

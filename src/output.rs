@@ -1,0 +1,428 @@
+use std::ffi::CString;
+use std::io::{self, BufWriter, Write};
+
+use crate::classify::TypeFlags;
+use crate::index::format::{EntryRecord, IndexFile};
+use crate::search::content::ContentSearchHit;
+use crate::search::matcher::highlight_positions;
+use crate::search::query::Query;
+use crate::search::ranker::SearchHit;
+use crate::security::VisibilityChecker;
+
+#[derive(Clone, Copy, Debug)]
+pub struct OutputOptions {
+    pub is_tty: bool,
+    pub plain: bool,
+    pub print0: bool,
+    pub no_check: bool,
+    pub enforce_visibility: bool,
+    pub limit: Option<usize>,
+}
+
+/// Stream ranked search hits to `writer`, lazily checking existence via `lstat` unless `no_check`.
+/// Handles `BrokenPipe` cleanly without error and returns the number of emitted hits.
+pub fn write_hits<W: Write>(
+    writer: W,
+    index: &IndexFile,
+    hits: &[SearchHit],
+    query: &Query,
+    opts: OutputOptions,
+) -> io::Result<usize> {
+    let mut out = BufWriter::with_capacity(16 * 1024, writer);
+    let entries = index.entries();
+    let dirs = index.dirs();
+
+    let use_color = opts.is_tty && !opts.plain && !opts.print0;
+    let mut full_path = Vec::with_capacity(256);
+    let mut vis = VisibilityChecker::default();
+    let mut emitted = 0usize;
+
+    for hit in hits {
+        if let Some(lim) = opts.limit {
+            if emitted >= lim {
+                break;
+            }
+        }
+        let Some(entry) = entries.get(hit.entry_idx as usize) else {
+            continue;
+        };
+        if index.full_path_into(entry, &mut full_path).is_none() {
+            continue;
+        }
+        if opts.enforce_visibility {
+            if !vis.is_visible(index, entry, &full_path) {
+                continue;
+            }
+        } else if !opts.no_check && !exists_lstat(&full_path) {
+            continue;
+        }
+
+        let res = if use_color {
+            let dir_path = index.dir_path(entry.dir_id).unwrap_or(b"");
+            let name = index.entry_name(entry).unwrap_or(b"");
+            let noise = dirs
+                .get(entry.dir_id as usize)
+                .map(|d| d.noise_level)
+                .unwrap_or(0);
+            write_colored_row(&mut out, entry, dir_path, name, noise, &query.terms)
+        } else {
+            write_raw_row(&mut out, &full_path, opts.print0)
+        };
+
+        match res {
+            Ok(()) => emitted += 1,
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(emitted),
+            Err(e) => return Err(e),
+        }
+    }
+
+    match out.flush() {
+        Ok(()) => Ok(emitted),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(emitted),
+        Err(e) => Err(e),
+    }
+}
+
+/// Stream content-grep hits to `writer`. In TTY mode displays `path:line  snippet`;
+/// when piped or with `--plain`/`-0`, writes raw path bytes so scripts (`xargs`) keep working.
+pub fn write_content_hits<W: Write>(
+    writer: W,
+    index: &IndexFile,
+    hits: &[ContentSearchHit],
+    query: &Query,
+    opts: OutputOptions,
+) -> io::Result<usize> {
+    let mut out = BufWriter::with_capacity(16 * 1024, writer);
+    let entries = index.entries();
+    let dirs = index.dirs();
+
+    let use_color = opts.is_tty && !opts.plain && !opts.print0;
+    let mut full_path = Vec::with_capacity(256);
+    let mut vis = VisibilityChecker::default();
+    let mut emitted = 0usize;
+
+    for ch in hits {
+        if let Some(lim) = opts.limit {
+            if emitted >= lim {
+                break;
+            }
+        }
+        let Some(entry) = entries.get(ch.hit.entry_idx as usize) else {
+            continue;
+        };
+        if index.full_path_into(entry, &mut full_path).is_none() {
+            continue;
+        }
+        if opts.enforce_visibility && !vis.is_visible(index, entry, &full_path) {
+            continue;
+        }
+
+        let res = if use_color {
+            let dir_path = index.dir_path(entry.dir_id).unwrap_or(b"");
+            let name = index.entry_name(entry).unwrap_or(b"");
+            let noise = dirs
+                .get(entry.dir_id as usize)
+                .map(|d| d.noise_level)
+                .unwrap_or(0);
+            write_colored_content_row(
+                &mut out,
+                entry,
+                dir_path,
+                name,
+                noise,
+                &query.terms,
+                ch.content.line_no,
+                &ch.content.line_text,
+            )
+        } else {
+            write_raw_row(&mut out, &full_path, opts.print0)
+        };
+
+        match res {
+            Ok(()) => emitted += 1,
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(emitted),
+            Err(e) => return Err(e),
+        }
+    }
+
+    match out.flush() {
+        Ok(()) => Ok(emitted),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(emitted),
+        Err(e) => Err(e),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_colored_content_row<W: Write>(
+    out: &mut W,
+    entry: &EntryRecord,
+    dir_path: &[u8],
+    name: &[u8],
+    noise_level: u8,
+    terms: &[crate::search::query::QueryTerm],
+    line_no: usize,
+    snippet: &str,
+) -> io::Result<()> {
+    let tf = TypeFlags(entry.type_flags);
+    let (badge, badge_color) = badge_style(tf);
+    write!(out, "\x1b[{badge_color}m[{badge}]\x1b[0m ")?;
+
+    let dir_color = if noise_level >= 2 { "2;90" } else { "90" };
+    write!(out, "\x1b[{dir_color}m")?;
+    write_sanitized_bytes(out, dir_path)?;
+    if dir_path != b"/" && !dir_path.ends_with(b"/") {
+        out.write_all(b"/")?;
+    }
+    out.write_all(b"\x1b[0m")?;
+
+    let marks = highlight_positions(name, terms);
+    write_highlighted_sanitized(out, name, &marks, "")?;
+    write!(out, "\x1b[0;36m:{line_no}\x1b[0m  \x1b[90m{snippet}\x1b[0m\n")
+}
+
+fn write_raw_row<W: Write>(out: &mut W, path: &[u8], print0: bool) -> io::Result<()> {
+    out.write_all(path)?;
+    if print0 {
+        out.write_all(b"\0")
+    } else {
+        out.write_all(b"\n")
+    }
+}
+
+fn write_colored_row<W: Write>(
+    out: &mut W,
+    entry: &EntryRecord,
+    dir_path: &[u8],
+    name: &[u8],
+    noise_level: u8,
+    terms: &[crate::search::query::QueryTerm],
+) -> io::Result<()> {
+    let tf = TypeFlags(entry.type_flags);
+    let (badge, badge_color) = badge_style(tf);
+
+    // Badge
+    write!(out, "\x1b[{badge_color}m[{badge}]\x1b[0m ")?;
+
+    // Directory prefix (dimmed; extra dim for noisy dirs)
+    let dir_color = if noise_level >= 2 { "2;90" } else { "90" };
+    write!(out, "\x1b[{dir_color}m")?;
+    write_sanitized_bytes(out, dir_path)?;
+    if dir_path != b"/" && !dir_path.ends_with(b"/") {
+        out.write_all(b"/")?;
+    }
+    out.write_all(b"\x1b[0m")?;
+
+    // Filename with matched character highlighting & control-char sanitization
+    let marks = highlight_positions(name, terms);
+    let base_style = if noise_level >= 2 {
+        "2"
+    } else if tf.contains(TypeFlags::DIR) {
+        "1;34"
+    } else {
+        ""
+    };
+
+    write_highlighted_sanitized(out, name, &marks, base_style)?;
+
+    out.write_all(b"\x1b[0m\n")
+}
+
+/// Sanitize raw bytes for safe terminal output (escapes control characters and ESC sequences).
+pub fn sanitize_for_terminal(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for ch in String::from_utf8_lossy(bytes).chars() {
+        if ch.is_control() {
+            let code = ch as u32;
+            if code <= 0xff {
+                out.push_str(&format!("\\x{code:02x}"));
+            } else {
+                out.push('?');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn write_sanitized_bytes<W: Write>(out: &mut W, bytes: &[u8]) -> io::Result<()> {
+    // Fast path for clean printable ASCII/UTF-8 without control bytes.
+    if !bytes.iter().any(|&b| b < 0x20 || b == 0x7f || b == 0xc2) {
+        return out.write_all(bytes);
+    }
+    let clean = sanitize_for_terminal(bytes);
+    out.write_all(clean.as_bytes())
+}
+
+/// Write `bytes` with highlight spans aligned on UTF-8 character boundaries and all C0/C1
+/// control characters escaped cleanly without corrupting multi-byte UTF-8 sequences.
+fn write_highlighted_sanitized<W: Write>(
+    out: &mut W,
+    bytes: &[u8],
+    marks: &[bool],
+    base_style: &str,
+) -> io::Result<()> {
+    let mut in_hl = false;
+    if !base_style.is_empty() {
+        write!(out, "\x1b[{base_style}m")?;
+    }
+
+    let mut byte_pos = 0usize;
+    let transition = |out: &mut W, want_hl: bool, in_hl: &mut bool| -> io::Result<()> {
+        if want_hl != *in_hl {
+            if want_hl {
+                out.write_all(b"\x1b[1;33m")?;
+            } else if !base_style.is_empty() {
+                write!(out, "\x1b[0;{base_style}m")?;
+            } else {
+                out.write_all(b"\x1b[0m")?;
+            }
+            *in_hl = want_hl;
+        }
+        Ok(())
+    };
+
+    for chunk in bytes.utf8_chunks() {
+        for ch in chunk.valid().chars() {
+            let blen = ch.len_utf8();
+            let want_hl = marks
+                .get(byte_pos..byte_pos + blen)
+                .is_some_and(|s| s.iter().any(|&m| m));
+            transition(out, want_hl, &mut in_hl)?;
+            if ch.is_control() {
+                let code = ch as u32;
+                if code <= 0xff {
+                    write!(out, "\\x{code:02x}")?;
+                } else {
+                    out.write_all(b"?")?;
+                }
+            } else {
+                let mut buf = [0u8; 4];
+                out.write_all(ch.encode_utf8(&mut buf).as_bytes())?;
+            }
+            byte_pos += blen;
+        }
+        let inv = chunk.invalid();
+        if !inv.is_empty() {
+            let blen = inv.len();
+            let want_hl = marks
+                .get(byte_pos..byte_pos + blen)
+                .is_some_and(|s| s.iter().any(|&m| m));
+            transition(out, want_hl, &mut in_hl)?;
+            out.write_all("\u{FFFD}".as_bytes())?;
+            byte_pos += blen;
+        }
+    }
+
+    Ok(())
+}
+
+fn badge_style(tf: TypeFlags) -> (&'static str, &'static str) {
+    let badge = tf.primary_badge();
+    let color = if tf.contains(TypeFlags::DIR) {
+        "1;34"
+    } else if tf.contains(TypeFlags::CONF) {
+        "33"
+    } else if tf.contains(TypeFlags::LIB) {
+        "35"
+    } else if tf.contains(TypeFlags::SCRIPT) {
+        "32"
+    } else if tf.contains(TypeFlags::BIN) {
+        "1;32"
+    } else if tf.contains(TypeFlags::LOG) {
+        "31"
+    } else if tf.contains(TypeFlags::CODE) {
+        "36"
+    } else if tf.contains(TypeFlags::DOC) {
+        "37"
+    } else if tf.contains(TypeFlags::ARCHIVE) {
+        "91"
+    } else if tf.contains(TypeFlags::MEDIA) {
+        "95"
+    } else if tf.contains(TypeFlags::LINK) {
+        "96"
+    } else {
+        "90"
+    };
+    (badge, color)
+}
+
+/// Check existence of raw byte path without following symlinks (`lstat`).
+pub fn exists_lstat(path: &[u8]) -> bool {
+    let Ok(c_path) = CString::new(path) else {
+        return false;
+    };
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    unsafe { libc::lstat(c_path.as_ptr(), &mut st) == 0 }
+}
+
+/// Format Unix timestamp (seconds) as local time `yyyy-mm-dd HH:mm` (24h).
+pub fn format_timestamp_local(unix_secs: i64) -> String {
+    let t = unix_secs as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let res = unsafe { libc::localtime_r(&t, &mut tm) };
+    if res.is_null() {
+        return format!("{unix_secs}");
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min
+    )
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GIB {
+        format!("{:.2} GiB", b / GIB)
+    } else if b >= MIB {
+        format!("{:.2} MiB", b / MIB)
+    } else if b >= KIB {
+        format!("{:.1} KiB", b / KIB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub fn stdout_is_tty() -> bool {
+    unsafe { libc::isatty(libc::STDOUT_FILENO) == 1 }
+}
+
+pub fn stdin_and_stdout_are_tty() -> bool {
+    unsafe { libc::isatty(libc::STDIN_FILENO) == 1 && libc::isatty(libc::STDOUT_FILENO) == 1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_ansi_escape_and_newlines() {
+        let evil = b"hello\x1b[31mred\nline2\r\x7f";
+        let clean = sanitize_for_terminal(evil);
+        assert!(!clean.contains('\x1b'));
+        assert!(!clean.contains('\n'));
+        assert!(!clean.contains('\r'));
+        assert!(clean.contains("\\x1b"));
+        assert!(clean.contains("\\x0a"));
+    }
+
+    #[test]
+    fn highlighted_output_preserves_utf8_0x9b_and_escapes_c1_osc() {
+        // `ě` is UTF-8 [0xC4, 0x9B], `ś` is [0xC5, 0x9B]; `\u{009D}` is C1 OSC [0xC2, 0x9D].
+        let name = "ěś_file\u{009D}x".as_bytes();
+        let marks = vec![false; name.len()];
+        let mut out = Vec::new();
+        write_highlighted_sanitized(&mut out, name, &marks, "").unwrap();
+        let rendered = String::from_utf8(out).expect("must remain valid UTF-8");
+        assert!(rendered.contains("ěś_file"), "rendered: {rendered}");
+        assert!(!rendered.contains('\u{009D}'));
+        assert!(rendered.contains("\\x9d"), "rendered: {rendered}");
+    }
+}

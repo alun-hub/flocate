@@ -1,0 +1,86 @@
+Name:           flocate
+Version:        0.5
+Release:        1%{?dist}
+Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
+
+License:        MIT
+URL:            https://github.com/alun/flocate
+Source0:        %{name}-%{version}.tar.gz
+
+BuildRequires:  cargo
+BuildRequires:  rustc
+BuildRequires:  systemd-rpm-macros
+
+%description
+flocate is a standalone, zero-copy memory-mapped fuzzy file locator for Linux.
+It supports subword Damerau-Levenshtein typo tolerance, mixed-case and space
+matching, file type classification (bin, conf, lib, dir, script, code, doc,
+etc.), incremental directory mtime updates, index-guided parallel content grep,
+and an interactive TUI rendered on /dev/tty.
+
+%prep
+%autosetup -n %{name}-%{version}
+
+%build
+cargo build --release --locked --offline
+
+%install
+install -Dpm 0755 target/release/flocate %{buildroot}%{_bindir}/flocate
+
+# Man page
+install -Dpm 0644 doc/flocate.1 %{buildroot}%{_mandir}/man1/flocate.1
+
+# Shell completions
+install -Dpm 0644 contrib/completions/flocate.bash %{buildroot}%{_datadir}/bash-completion/completions/flocate
+install -Dpm 0644 contrib/completions/_flocate %{buildroot}%{_datadir}/zsh/site-functions/_flocate
+install -Dpm 0644 contrib/completions/flocate.fish %{buildroot}%{_datadir}/fish/vendor_completions.d/flocate.fish
+
+# Shell integration helpers
+install -Dpm 0644 contrib/shell/flocate.bash %{buildroot}%{_datadir}/flocate/shell/flocate.bash
+install -Dpm 0644 contrib/shell/flocate.zsh %{buildroot}%{_datadir}/flocate/shell/flocate.zsh
+install -Dpm 0644 contrib/shell/flocate.fish %{buildroot}%{_datadir}/flocate/shell/flocate.fish
+
+# Systemd units (system updater + user updater/web UI)
+install -Dpm 0644 contrib/systemd/flocate-update.service %{buildroot}%{_unitdir}/flocate-update.service
+install -Dpm 0644 contrib/systemd/flocate-update.timer %{buildroot}%{_unitdir}/flocate-update.timer
+install -Dpm 0644 contrib/systemd/user/flocate-update.service %{buildroot}%{_userunitdir}/flocate-update.service
+install -Dpm 0644 contrib/systemd/user/flocate-update.timer %{buildroot}%{_userunitdir}/flocate-update.timer
+install -Dpm 0644 contrib/systemd/user/flocate-web.service %{buildroot}%{_userunitdir}/flocate-web.service
+sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
+    %{buildroot}%{_userunitdir}/flocate-update.service \
+    %{buildroot}%{_userunitdir}/flocate-web.service
+
+%post
+%systemd_post flocate-update.timer
+%systemd_user_post flocate-update.timer flocate-web.service
+
+%preun
+%systemd_preun flocate-update.timer
+%systemd_user_preun flocate-update.timer flocate-web.service
+
+%postun
+%systemd_postun_with_restart flocate-update.timer
+%systemd_user_postun_with_restart flocate-update.timer flocate-web.service
+
+%files
+%doc README.md contrib/flocate.example.toml doc/SHARED_INDEX.md
+%{_bindir}/flocate
+%{_mandir}/man1/flocate.1*
+%{_datadir}/bash-completion/completions/flocate
+%{_datadir}/zsh/site-functions/_flocate
+%{_datadir}/fish/vendor_completions.d/flocate.fish
+%{_datadir}/flocate/shell/flocate.bash
+%{_datadir}/flocate/shell/flocate.zsh
+%{_datadir}/flocate/shell/flocate.fish
+%{_unitdir}/flocate-update.service
+%{_unitdir}/flocate-update.timer
+%{_userunitdir}/flocate-update.service
+%{_userunitdir}/flocate-update.timer
+%{_userunitdir}/flocate-web.service
+
+%changelog
+* Fri Dec 18 2026 alun <alun@localhost> - 0.5-1
+- Release 0.5: Local Web UI on 127.0.0.1, [web] config, and flocate-web.service systemd units
+
+* Fri Dec 18 2026 alun <alun@localhost> - 0.4-1
+- Release 0.4: RPM packaging, manpage, shell completions, and shared system index support

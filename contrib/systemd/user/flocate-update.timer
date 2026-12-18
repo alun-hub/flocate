@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic incremental update of flocate user index
+
+[Timer]
+OnStartupSec=2m
+OnUnitActiveSec=30m
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

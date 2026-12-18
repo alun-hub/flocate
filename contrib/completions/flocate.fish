@@ -1,0 +1,30 @@
+complete -c flocate -l root -d 'Custom root directories for a standalone index (requires --db)' -r -F
+complete -c flocate -l config -d 'Path to config file (default: ~/.config/flocate/config.toml or /etc/flocate/config.toml)' -r -F
+complete -c flocate -l completions -d 'Generate shell completion script (bash, zsh, fish) and print to stdout' -r -f -a "bash\t''
+elvish\t''
+fish\t''
+powershell\t''
+zsh\t''"
+complete -c flocate -l db -d 'Path to index file' -r -F
+complete -c flocate -l threads -d 'Number of parallel threads during indexing' -r
+complete -c flocate -s t -l type -d 'Filter by file type (e.g. conf, bin, lib, dir — comma-separated)' -r
+complete -c flocate -s d -l dir -d 'Restrict search to a directory (absolute prefix or substring)' -r
+complete -c flocate -s m -l mode -d 'Match level: exact, substring, fuzzy, or typo/broad (default: broad)' -r
+complete -c flocate -s g -l grep -d 'Search text inside matching files (skips binaries, media, archives, and >2 MiB files)' -r
+complete -c flocate -l exclude -d 'Exclude paths or filenames containing this pattern' -r
+complete -c flocate -s n -l limit -d 'Maximum number of hits to show (default 25 in TTY, unlimited when piped)' -r
+complete -c flocate -l bind -d 'Override bind address for --web (default: 127.0.0.1)' -r
+complete -c flocate -l port -d 'Override listen port for --web (default: 7878)' -r
+complete -c flocate -l update -d 'Update the search index'
+complete -c flocate -l full -d 'Force a full reindex (used with --update)'
+complete -c flocate -l system -d 'Search the shared root-built system index (/var/cache/flocate/index.floc) with visibility filtering'
+complete -c flocate -l stats -d 'Show index statistics'
+complete -c flocate -s 0 -l print0 -d 'NUL-separated raw output for scripts (xargs -0)'
+complete -c flocate -l plain -d 'Print plain paths without colors or badges'
+complete -c flocate -l no-check -d 'Skip lstat existence checks before displaying results'
+complete -c flocate -s i -l interactive -d 'Launch interactive TUI (draws on /dev/tty, writes selected path to stdout)'
+complete -c flocate -l web -d 'Start the local Web UI server on 127.0.0.1 (configurable via [web] in config.toml)'
+complete -c flocate -l web-if-enabled -d 'Start the Web UI only if `[web] enabled = true` in config.toml (for systemd services)'
+complete -c flocate -l open -d 'Open the Web UI in the default browser when starting --web'
+complete -c flocate -s h -l help -d 'Print help'
+complete -c flocate -s V -l version -d 'Print version'

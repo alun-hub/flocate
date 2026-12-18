@@ -1,0 +1,14 @@
+[Unit]
+Description=flocate local Web UI (user index)
+After=default.target
+
+[Service]
+Type=simple
+# Set `[web] enabled = true` in ~/.config/flocate/config.toml to run automatically.
+ExecStart=%h/.local/bin/flocate --web-if-enabled
+Restart=on-failure
+RestartSec=3
+Nice=10
+
+[Install]
+WantedBy=default.target
