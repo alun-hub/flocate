@@ -56,13 +56,16 @@
 
 ## Installation
 
-### Fedora / RPM (GitHub Releases)
+### Fedora (COPR)
 
-Download the latest `.rpm` from [GitHub Releases](https://github.com/alun-hub/flocate/releases) and install it with `dnf`:
+For Fedora 44 and 45 on x86_64, from the [COPR repository](https://copr.fedorainfracloud.org/coprs/alun-hub/flocate/). New versions arrive with `dnf upgrade`:
 
 ```bash
-sudo dnf install ./flocate-*.x86_64.rpm
+sudo dnf copr enable alun-hub/flocate
+sudo dnf install flocate
 ```
+
+Alternatively, download the `.rpm` from [GitHub Releases](https://github.com/alun-hub/flocate/releases) and install it with `sudo dnf install ./flocate-*.x86_64.rpm`.
 
 Nothing is indexed or started on installation. Enable the timer for the index you want:
 
