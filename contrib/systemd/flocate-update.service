@@ -16,5 +16,3 @@ ProtectClock=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-CacheDirectory=flocate
-CacheDirectoryMode=0700

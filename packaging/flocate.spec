@@ -40,6 +40,12 @@ install -Dpm 0644 contrib/shell/flocate.bash %{buildroot}%{_datadir}/flocate/she
 install -Dpm 0644 contrib/shell/flocate.zsh %{buildroot}%{_datadir}/flocate/shell/flocate.zsh
 install -Dpm 0644 contrib/shell/flocate.fish %{buildroot}%{_datadir}/flocate/shell/flocate.fish
 
+# System group and cache directory for the shared index (`flocate --system`)
+install -Dpm 0644 contrib/sysusers.d/flocate.conf %{buildroot}%{_sysusersdir}/flocate.conf
+install -d %{buildroot}%{_localstatedir}/cache/flocate
+touch %{buildroot}%{_localstatedir}/cache/flocate/index.floc
+touch %{buildroot}%{_localstatedir}/cache/flocate/index.floc.lock
+
 # Systemd units (system updater + user updater/web UI)
 install -Dpm 0644 contrib/systemd/flocate-update.service %{buildroot}%{_unitdir}/flocate-update.service
 install -Dpm 0644 contrib/systemd/flocate-update.timer %{buildroot}%{_unitdir}/flocate-update.timer
@@ -65,7 +71,12 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %files
 %license LICENSE
 %doc README.md contrib/flocate.example.toml doc/SHARED_INDEX.md
-%{_bindir}/flocate
+# setgid (never setuid): the group is only held while opening the shared system index
+%attr(2755,root,flocate) %{_bindir}/flocate
+%{_sysusersdir}/flocate.conf
+%dir %attr(0750,root,flocate) %{_localstatedir}/cache/flocate
+%ghost %attr(0640,root,flocate) %{_localstatedir}/cache/flocate/index.floc
+%ghost %attr(0600,root,root) %{_localstatedir}/cache/flocate/index.floc.lock
 %{_mandir}/man1/flocate.1*
 %{_datadir}/bash-completion/completions/flocate
 %{_datadir}/zsh/site-functions/_flocate

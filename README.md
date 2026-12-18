@@ -64,6 +64,17 @@ Download the latest `.rpm` from [GitHub Releases](https://github.com/alun-hub/fl
 sudo dnf install ./flocate-*.x86_64.rpm
 ```
 
+Nothing is indexed or started on installation. Enable the timer for the index you want:
+
+```bash
+# Your home directory, updated about every 30 minutes
+systemctl --user enable --now flocate-update.timer
+
+# The whole system, updated daily and searchable by all users with `flocate --system`
+sudo flocate --update
+sudo systemctl enable --now flocate-update.timer
+```
+
 ### Static Linux Binary (Any Distro)
 
 Download the `x86_64-unknown-linux-musl` tarball from [GitHub Releases](https://github.com/alun-hub/flocate/releases) (zero runtime library dependencies):

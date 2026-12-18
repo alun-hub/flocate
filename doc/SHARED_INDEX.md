@@ -1,6 +1,6 @@
 # Shared System Index Architecture & Security Model
 
-**Updated:** 2026-12-18 20:39
+**Updated:** 2026-12-18 22:45
 
 This document summarizes the security trade-offs and implementation for sharing a root-built
 system index (`/var/cache/flocate/index.floc`) with unprivileged local users.
@@ -18,7 +18,7 @@ directory permissions and enumerate every filename on the host simply by reading
 
 ### Security Invariants
 1. **Default isolation:** By default, `/var/cache/flocate/index.floc` is created with mode `0600`
-   (root-only) and user indexes live in `~/.cache/flocate/index.floc` (`0600`).
+   (root-only) unless the admin has created the system group `flocate` (section 3), and user indexes live in `~/.cache/flocate/index.floc` (`0600`).
 2. **Never setuid-root:** `flocate` must never be installed setuid-root.
 3. **Zero path leakage:** When a non-root user queries the shared system index (`flocate --system`),
    they must only see entries whose parent directory they can list and traverse (`R_OK | X_OK`)
@@ -53,28 +53,50 @@ the user's own `config.toml`).
 
 ---
 
-## 3. Enabling the Shared System Index (Optional Admin Setup)
+## 3. Enabling the Shared System Index
+
+### RPM package
+
+The package creates the system group `flocate` (via `sysusers.d`), installs `/usr/bin/flocate` as
+`root:flocate` `2755` and creates `/var/cache/flocate`. No index is built on installation. The
+shared index becomes available as soon as root builds it:
+
+```bash
+sudo flocate --update                               # now
+sudo systemctl enable --now flocate-update.timer    # daily
+flocate --system ngnix @conf                        # as any user
+```
+
+To keep the system index private to root, set `db_path` in `/etc/flocate/config.toml` to another
+root-only location (e.g. `/var/lib/flocate/index.floc`) and delete `/var/cache/flocate/index.floc`.
+
+### Manual installation (tarball or source)
 
 ```bash
 # 1. Create dedicated system group
 sudo groupadd --system flocate
 
-# 2. Build the system index as root
+# 2. Build the system index as root (written as root:flocate 0640 because the group exists)
 sudo flocate --update
 
-# 3. Allow group read on the cache dir & system index
-sudo chgrp flocate /var/cache/flocate /var/cache/flocate/index.floc
-sudo chmod 0750 /var/cache/flocate
-sudo chmod 0640 /var/cache/flocate/index.floc
-
-# 4. Grant setgid-flocate to the binary (NOT setuid!)
+# 3. Grant setgid-flocate to the binary (NOT setuid!)
 sudo chgrp flocate /usr/bin/flocate
 sudo chmod 2755 /usr/bin/flocate
 
-# 5. Query the shared system index as any normal user
+# 4. Query the shared system index as any normal user
 flocate --system ngnix @conf
 flocate --system -i
 ```
 
-When using systemd's `flocate-update.service`, add `Group=flocate` and `UMask=0027` if you want
-daily updates to preserve `root:flocate` ownership automatically.
+Every `flocate --update` run by root, including systemd's `flocate-update.service`, sets
+`/var/cache/flocate` to `root:flocate` `0750` and the index to `root:flocate` `0640`. No unit
+overrides are needed.
+
+Notes:
+- The group must be a *system* group (GID below 1000). A regular group named `flocate` is ignored
+  and the index stays `0600`.
+- Do not add users to the `flocate` group: members can read the raw index and thereby every
+  filename on the host, bypassing the visibility filter.
+- After replacing a manually installed binary, repeat step 3.
+- To stop sharing a manual installation, run `sudo groupdel flocate`, `sudo chmod 0755 /usr/bin/flocate` and
+  `sudo flocate --update`.

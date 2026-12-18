@@ -238,13 +238,104 @@ by default).
 .I /var/cache/flocate/index.floc
 Default root/system search index (indexes
 .B /
-excluding pseudo, network, and duplicate bind mounts).
+excluding pseudo, network, and duplicate bind mounts). Mode 0640 and group
+.B flocate
+if that system group exists, otherwise 0600.
 .TP
 .I ~/.config/flocate/config.toml
 Per-user configuration file.
 .TP
 .I /etc/flocate/config.toml
 System-wide configuration file.
+.TP
+.I /usr/share/doc/flocate/flocate.example.toml
+Commented example configuration (RPM package).
+.SH AUTOMATIC UPDATES
+Installing the package does not build an index or start anything. Enable one of the systemd timers below to keep an index up to date. The system timer and the user timer are independent and can be used together.
+.SS Whole system, as root
+Build the index of
+.B /
+now, then update it once a day:
+.PP
+.nf
+.RS
+sudo flocate \-\-update
+sudo systemctl enable \-\-now flocate\-update.timer
+.RE
+.fi
+.PP
+Root searches this index with
+.BR "sudo flocate" ,
+and all users with
+.B "flocate \-\-system"
+(see
+.BR "SHARED SYSTEM INDEX" ).
+.SS Home directory, as a regular user
+Build the index of
+.B $HOME
+now, then update it about every 30 minutes:
+.PP
+.nf
+.RS
+flocate \-\-update
+systemctl \-\-user enable \-\-now flocate\-update.timer
+.RE
+.fi
+.PP
+Do not use
+.B sudo
+here. User timers only run while the user is logged in, unless lingering is enabled with
+.BR "sudo loginctl enable\-linger USER" .
+.SS Inspecting, changing and disabling
+.nf
+.RS
+systemctl list\-timers flocate\-update.timer
+journalctl \-u flocate\-update.service
+sudo systemctl edit flocate\-update.timer
+sudo systemctl disable \-\-now flocate\-update.timer
+.RE
+.fi
+.PP
+Use
+.B "systemctl \-\-user"
+and
+.B "journalctl \-\-user"
+without
+.B sudo
+for the user timer. For example, to update the system index every six hours, put this in the file opened by
+.BR "systemctl edit" :
+.PP
+.nf
+.RS
+[Timer]
+OnCalendar=
+OnCalendar=*\-*\-* 00/6:00:00
+.RE
+.fi
+.SH SHARED SYSTEM INDEX
+The RPM package creates the system group
+.B flocate
+and installs the binary setgid to it, so once root has built the system index every user can search it:
+.PP
+.nf
+.RS
+flocate \-\-system ngnix @conf
+flocate \-\-system \-i
+.RE
+.fi
+.PP
+Users only see files in directories they can list themselves. Do not add users to the
+.B flocate
+group: its members can read the raw index and thereby every file name on the host.
+.PP
+To keep the system index private to root, set
+.B db_path
+in
+.I /etc/flocate/config.toml
+to another root-only location, such as
+.IR /var/lib/flocate/index.floc ,
+and delete
+.IR /var/cache/flocate/index.floc .
 .SH EXIT STATUS
 .TP
 .B 0
@@ -262,6 +353,7 @@ flocate ngnix @conf
 flocate etc ngnix conf
 flocate "my file" \-n 50
 flocate @conf \-d /etc \-g listen
+flocate \-\-system ngnix @conf
 flocate \-0 ngnix | xargs \-0 ls \-l
 cd "$(flocate \-i \-t dir)"
 .fi

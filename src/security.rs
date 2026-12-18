@@ -1,14 +1,21 @@
 use std::collections::HashMap;
-use std::ffi::CString;
-use std::fs::OpenOptions;
+use std::ffi::{CStr, CString};
+use std::fs::{File, OpenOptions, Permissions};
 use std::io;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
+use std::path::Path;
 
 use crate::index::format::{EntryRecord, IndexError, IndexFile, NO_PARENT};
 use crate::output::exists_lstat;
 
 /// Hardcoded path to the optional root-built system index.
 pub const SYSTEM_DB_PATH: &str = "/var/cache/flocate/index.floc";
+
+/// System group that may read the shared index. Creating it is the admin's opt-in to `--system`.
+pub const SYSTEM_DB_GROUP: &CStr = c"flocate";
+
+/// GIDs at or above this belong to regular user accounts (`SYS_GID_MAX` + 1).
+const FIRST_REGULAR_GID: libc::gid_t = 1000;
 
 /// Returns true if the effective UID is root (0).
 #[inline]
@@ -91,6 +98,56 @@ pub fn open_system_index_and_drop() -> Result<IndexFile, IndexError> {
     IndexFile::from_file(file)
 }
 
+/// Look up the GID of `name`, ignoring root's group and regular (non-system) groups: a login
+/// account that happens to be called `flocate` must never gain access to the system index.
+fn system_group_gid(name: &CStr) -> Option<libc::gid_t> {
+    // SAFETY: the returned pointer is only read before any other group database call, and index
+    // writing happens on the main thread after all scan workers have finished.
+    let gid = unsafe {
+        let grp = libc::getgrnam(name.as_ptr());
+        if grp.is_null() {
+            return None;
+        }
+        (*grp).gr_gid
+    };
+    is_shareable_gid(gid).then_some(gid)
+}
+
+fn is_shareable_gid(gid: libc::gid_t) -> bool {
+    gid != 0 && gid < FIRST_REGULAR_GID
+}
+
+/// GID that should get read access to an index written to `dest`, or `None` to keep it private.
+/// Only root writing the hardcoded system index shares it, and only if the group exists.
+pub(crate) fn shared_index_gid(dest: &Path) -> Option<libc::gid_t> {
+    if !is_running_as_root() || dest != Path::new(SYSTEM_DB_PATH) {
+        return None;
+    }
+    system_group_gid(SYSTEM_DB_GROUP)
+}
+
+/// Give `gid` read access to the not yet published index `file` (`root:gid`, mode `0640`).
+pub(crate) fn share_index_file(file: &File, gid: libc::gid_t) -> io::Result<()> {
+    fchown(file, Some(0), Some(gid))?;
+    file.set_permissions(Permissions::from_mode(0o640))
+}
+
+/// Let `gid` traverse the index directory (`root:gid`, mode `0750`).
+pub(crate) fn share_index_dir(dir: &Path, gid: libc::gid_t) -> io::Result<()> {
+    let handle = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(dir)?;
+    if handle.metadata()?.uid() != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is not owned by root", dir.display()),
+        ));
+    }
+    fchown(&handle, None, Some(gid))?;
+    handle.set_permissions(Permissions::from_mode(0o750))
+}
+
 /// Returns true if the current unprivileged user can both read and traverse `dir_path`.
 pub fn is_dir_accessible(dir_path: &[u8]) -> bool {
     let Ok(c_path) = CString::new(dir_path) else {
@@ -167,7 +224,16 @@ mod tests {
     use super::*;
     use std::fs::{self, File};
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn only_the_system_index_is_shared_and_only_with_system_groups() {
+        assert_eq!(shared_index_gid(Path::new("/home/u/.cache/flocate/index.floc")), None);
+        assert!(!is_shareable_gid(0));
+        assert!(is_shareable_gid(973));
+        assert!(!is_shareable_gid(1000));
+        assert_eq!(system_group_gid(c"flocate-no-such-group"), None);
+        assert_eq!(system_group_gid(c"root"), None);
+    }
 
     #[test]
     fn visibility_checker_respects_directory_permissions() {

@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use bytemuck::{Pod, Zeroable};
 use memmap2::Mmap;
 
+use crate::security::{SYSTEM_DB_PATH, share_index_dir, share_index_file, shared_index_gid};
+
 pub const MAGIC: [u8; 4] = *b"FLOC";
 pub const FORMAT_VERSION: u32 = 1;
 pub const NO_PARENT: u32 = u32::MAX;
@@ -92,9 +94,13 @@ impl fmt::Display for IndexError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             IndexError::Io(e) => write!(f, "I/O error: {e}"),
+            IndexError::NotFound(p) if p == SYSTEM_DB_PATH => write!(
+                f,
+                "No system index found at {p}. Build it with `sudo flocate --update`, or see AUTOMATIC UPDATES in flocate(1)."
+            ),
             IndexError::NotFound(p) => write!(
                 f,
-                "No index found at {p}. Run `flocate --update` first."
+                "No index found at {p}. Run `flocate --update` first, or see AUTOMATIC UPDATES in flocate(1)."
             ),
             IndexError::Corrupt(msg) => write!(
                 f,
@@ -280,6 +286,9 @@ impl IndexBuilder {
 
     /// Write atomically to `dest` via a mode-`0600` temp file in the same directory,
     /// `fsync`, `rename(2)`, and parent directory `fsync`.
+    ///
+    /// The system index is made readable by the `flocate` group if the admin has created it, so
+    /// that `--system` keeps working after every update.
     pub fn write_atomic(&self, dest: &Path) -> Result<u64, IndexError> {
         let bytes = self.serialize()?;
         let parent = match dest.parent() {
@@ -287,6 +296,7 @@ impl IndexBuilder {
             _ => Path::new("."),
         };
         ensure_safe_parent_dir(parent)?;
+        let shared_gid = shared_index_gid(dest);
 
         let pid = std::process::id();
         let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -306,6 +316,10 @@ impl IndexBuilder {
                 .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
                 .open(&tmp_path)?;
             file.write_all(&bytes)?;
+            if let Some(gid) = shared_gid {
+                share_index_file(&file, gid)?;
+                share_index_dir(parent, gid)?;
+            }
             file.sync_all()?;
             Ok(())
         })();
