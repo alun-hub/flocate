@@ -98,7 +98,11 @@ build_rpms() {
   fi
 
   local TOPDIR
-  TOPDIR="$(mktemp -d /tmp/flocate-rpmbuild-XXXXXX)"
+  # Not below /tmp: cargo reads configuration from all parent directories, and other users could create
+  # one there.
+  local BUILD_BASE="${XDG_CACHE_HOME:-$HOME/.cache}/flocate-build"
+  mkdir -p "$BUILD_BASE"
+  TOPDIR="$(mktemp -d "$BUILD_BASE/rpmbuild-XXXXXX")"
   trap 'rm -rf "$TOPDIR"' RETURN
 
   mkdir -p "$TOPDIR"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS,TMP}

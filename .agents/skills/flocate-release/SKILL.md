@@ -65,7 +65,7 @@ The script automatically:
 - Verifies clean `git status` and version parity across all 4 files.
 - Runs `cargo test --offline` and `groff` manpage checks.
 - Creates the source tarball and the vendored crates from `HEAD` via `packaging/make-sources.sh`.
-- Runs `rpmbuild -ba` in an isolated `_topdir` (`dist/rpmbuild/` or `/tmp/flocate-rpmbuild-*`) and copies the resulting `.rpm`, `.src.rpm`, and `SHA256SUMS` into `dist/release-<VERSION>/`.
+- Runs `rpmbuild -ba` in an isolated `_topdir` (`~/.cache/flocate-build/rpmbuild-*`) and copies the resulting `.rpm`, `.src.rpm`, and `SHA256SUMS` into `dist/release-<VERSION>/`.
 - Prints `rpm -qip` and `rpm -qlp` so you can verify packaged files and metadata.
 
 > **Sandbox note:** `rpmbuild` and `cargo test --offline` run offline, while

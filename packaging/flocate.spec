@@ -1,6 +1,9 @@
 # Sources are created by packaging/make-sources.sh. Source1 contains all crates, since build systems
 # such as COPR have no network access.
 
+# Rust inner attributes (`#![...]`) in the debugsource package look like invalid shebangs.
+%global __brp_mangle_shebangs_exclude_from ^/usr/src/debug/
+
 Name:           flocate
 Version:        0.61
 Release:        1%{?dist}

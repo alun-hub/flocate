@@ -25,7 +25,11 @@ VERSION="$(awk '/^Version:/ {print $2; exit}' "$OUTDIR/flocate.spec")"
 git -C "$REPO_ROOT" archive --format=tar.gz --prefix="flocate-${VERSION}/" "${REF}^{commit}" \
   -o "$OUTDIR/flocate-${VERSION}.tar.gz"
 
-WORK="$(mktemp -d)"
+# Not below /tmp: cargo reads configuration from all parent directories, and other users could create
+# one there.
+BUILD_BASE="${XDG_CACHE_HOME:-$HOME/.cache}/flocate-build"
+mkdir -p "$BUILD_BASE"
+WORK="$(mktemp -d "$BUILD_BASE/XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 tar -xzf "$OUTDIR/flocate-${VERSION}.tar.gz" -C "$WORK"
 cd "$WORK/flocate-${VERSION}"

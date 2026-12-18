@@ -58,7 +58,11 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
 fi
 
 # 2. Source RPM
-WORK="$(mktemp -d)"
+# Not below /tmp: cargo reads configuration from all parent directories, and other users could create
+# one there.
+BUILD_BASE="${XDG_CACHE_HOME:-$HOME/.cache}/flocate-build"
+mkdir -p "$BUILD_BASE"
+WORK="$(mktemp -d "$BUILD_BASE/XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 info "creating sources for $TAG ($COMMIT)"
 "$REPO_ROOT/packaging/make-sources.sh" "refs/tags/$TAG" "$WORK/SOURCES"
