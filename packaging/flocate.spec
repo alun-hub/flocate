@@ -1,14 +1,21 @@
+# Sources are created by packaging/make-sources.sh. Source1 contains all crates, since build systems
+# such as COPR have no network access.
+
 Name:           flocate
 Version:        0.60
 Release:        1%{?dist}
 Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
 
-License:        MIT
+# flocate itself is MIT; the rest are the licenses of the statically linked crates
+# (see THIRD-PARTY-LICENSES).
+License:        MIT AND (MIT OR Apache-2.0) AND (Apache-2.0 OR BSL-1.0) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND Unicode-3.0 AND (Unlicense OR MIT) AND Zlib AND (Zlib OR Apache-2.0 OR MIT)
 URL:            https://github.com/alun-hub/flocate
 Source0:        %{name}-%{version}.tar.gz
+Source1:        %{name}-%{version}-vendor.tar.xz
 
 BuildRequires:  cargo
 BuildRequires:  rustc
+BuildRequires:  gcc
 BuildRequires:  systemd-rpm-macros
 
 %description
@@ -19,10 +26,13 @@ etc.), incremental directory mtime updates, index-guided parallel content grep,
 and an interactive TUI rendered on /dev/tty.
 
 %prep
-%autosetup -n %{name}-%{version}
+%autosetup -n %{name}-%{version} -a 1
 
 %build
 cargo build --release --locked --offline
+
+%check
+cargo test --release --locked --offline
 
 %install
 install -Dpm 0755 target/release/flocate %{buildroot}%{_bindir}/flocate
@@ -69,7 +79,7 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %systemd_user_postun_with_restart flocate-update.timer flocate-web.service
 
 %files
-%license LICENSE
+%license LICENSE THIRD-PARTY-LICENSES
 %doc README.md contrib/flocate.example.toml doc/SHARED_INDEX.md
 # setgid (never setuid): the group is only held while opening the shared system index
 %attr(2755,root,flocate) %{_bindir}/flocate

@@ -64,7 +64,7 @@ Run the bundled helper script [scripts/release.sh](./scripts/release.sh) in
 The script automatically:
 - Verifies clean `git status` and version parity across all 4 files.
 - Runs `cargo test --offline` and `groff` manpage checks.
-- Builds `flocate-<VERSION>.tar.gz` from `HEAD` via `git archive`.
+- Creates the source tarball and the vendored crates from `HEAD` via `packaging/make-sources.sh`.
 - Runs `rpmbuild -ba` in an isolated `_topdir` (`dist/rpmbuild/` or `/tmp/flocate-rpmbuild-*`) and copies the resulting `.rpm`, `.src.rpm`, and `SHA256SUMS` into `dist/release-<VERSION>/`.
 - Prints `rpm -qip` and `rpm -qlp` so you can verify packaged files and metadata.
 
@@ -91,3 +91,18 @@ Confirm the release URL and downloadable assets:
 ```bash
 gh release view "v<VERSION>"
 ```
+
+### 5. Build in Fedora COPR
+Run after the GitHub Release, from a clone that has the tag:
+
+```bash
+packaging/copr-build.sh --dry-run    # source RPM + offline test builds on Fedora 44 and 45
+packaging/copr-build.sh              # the same, then upload to alun-hub/flocate and wait
+```
+
+- **COPR is public** and gets the complete source code. The script refuses to upload while the
+  GitHub repository is private. Ask the user before the first upload.
+- The first time, add `--create-project`.
+- Use `--release 2` (3, …) to build the same version again; COPR users only get an update if the
+  package release increases.
+- `copr-cli` reads its token from `~/.config/copr`. Never print or commit that file.

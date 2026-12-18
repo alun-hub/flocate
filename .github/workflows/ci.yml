@@ -58,6 +58,9 @@ jobs:
             console.log("Web UI JS syntax OK");
           '
 
+      - name: Check that all third-party licenses are available
+        run: python3 packaging/third-party-licenses.py > /dev/null
+
       - name: Lint manpage with groff
         run: |
           groff -man -Tutf8 -z -ww doc/flocate.1

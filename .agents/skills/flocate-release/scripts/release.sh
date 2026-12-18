@@ -103,10 +103,9 @@ build_rpms() {
 
   mkdir -p "$TOPDIR"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS,TMP}
 
-  echo "==> Creating source tarball flocate-${VERSION}.tar.gz from HEAD..."
-  git archive --format=tar.gz --prefix="flocate-${VERSION}/" HEAD \
-    -o "$TOPDIR/SOURCES/flocate-${VERSION}.tar.gz"
-  cp "$SPEC_FILE" "$TOPDIR/SPECS/flocate.spec"
+  echo "==> Creating source and vendor tarballs from HEAD..."
+  packaging/make-sources.sh HEAD "$TOPDIR/SOURCES"
+  cp "$TOPDIR/SOURCES/flocate.spec" "$TOPDIR/SPECS/flocate.spec"
 
   echo "==> Building RPM & SRPM via rpmbuild..."
   rpmbuild -ba \

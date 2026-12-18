@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach static Linux tarball to (v0.51 or later)"
+        description: "Release tag to build and attach static Linux tarball to (v0.61 or later)"
         required: true
         type: string
 
@@ -46,6 +46,7 @@ jobs:
           PKG="flocate-${VERSION}-x86_64-unknown-linux-musl"
           mkdir -p "dist/${PKG}"
           cp target/x86_64-unknown-linux-musl/release/flocate "dist/${PKG}/"
+          python3 packaging/third-party-licenses.py > "dist/${PKG}/THIRD-PARTY-LICENSES"
           cp README.md LICENSE doc/flocate.1 contrib/flocate.example.toml "dist/${PKG}/"
           cp -r contrib/shell contrib/completions contrib/systemd "dist/${PKG}/"
           tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
