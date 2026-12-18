@@ -1,5 +1,5 @@
 Name:           flocate
-Version:        0.5
+Version:        0.51
 Release:        1%{?dist}
 Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
 
@@ -91,6 +91,13 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %{_userunitdir}/flocate-web.service
 
 %changelog
+* Fri Dec 18 2026 alun <alun@localhost> - 0.51-1
+- Release 0.51: Create the flocate group and install the binary setgid flocate, so all users can
+  search a root-built index with --system (only entries in directories they can list)
+- Keep the shared system index readable after updates
+- Do not count or rank entries hidden from the user in --system searches
+- Offer to build the index on first start, document systemd timers, and ship the MIT license
+
 * Fri Dec 18 2026 alun <alun@localhost> - 0.5-1
 - Release 0.5: Local Web UI on 127.0.0.1, [web] config, and flocate-web.service systemd units
 
