@@ -220,15 +220,34 @@ in
 .IR config.toml ,
 falling back to
 .BR $EDITOR ", " $VISUAL ", or " vi ),
-jumping to the matched line for content grep hits and resuming the TUI when the editor exits. Directories are not opened. In the Web UI,
+jumping to the match shown in the preview for content grep hits and resuming the TUI when the editor exits. Directories are not opened. In the Web UI,
 .B Ctrl+E
 and the Open buttons launch the configured graphical editor
 .RI ( "[editor] gui" ,
 falling back to
 .BR xdg\-open (1)).
 .TP
+.B Alt+N / Alt+P
+Show the next or previous matching line of the selected file in the preview (content grep only).
+.TP
+.B F5 / Alt+Right
+Go to the preview. There,
+.BR Up / Down ,
+.BR PgUp / PgDn
+and
+.BR Home / End
+scroll,
+.BR n " and " N
+go to the next and previous match,
+.B Ctrl+E
+opens the editor at the current match, and
+.B Esc
+or
+.B Left
+returns to the results.
+.TP
 .B F2 / Ctrl+O
-Toggle preview pane (shows metadata, directory listing, or file text preview centered on the grepped line).
+Toggle preview pane (shows metadata, directory listing, or file contents starting at the first match). At most the first 2 MiB of a file are shown.
 .TP
 .B Ctrl+U / Ctrl+W
 Clear input or delete previous word.

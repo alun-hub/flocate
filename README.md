@@ -135,6 +135,8 @@ A search covers everything you may see: your own index (by default `$HOME`) and,
 | `F3` / `Ctrl+F` / `Alt+E,S,F,B` | Switch match mode (`Exact`, `Substring`, `Fuzzy`, `Broad`) | Switch match mode (`F3`, `Alt+E,S,F,B`, or click pills) |
 | `Alt+↓` / `Alt+↑` / `F4` | Jump between match tiers (`Exact` → `Prefix` → `Substring` → `Fuzzy` → `Typo`) | Jump between match tiers (`Alt+↓` / `Alt+↑`) |
 | `Ctrl+G` (or type `/text`) | Toggle inline content grep inside matching files | Toggle inline content grep |
+| `Alt+N` / `Alt+P` | Next / previous match inside the selected file | – |
+| `F5` / `Alt+→` | Go to the preview: arrows and `PgUp`/`PgDn` scroll, `n` / `N` step through matches, `Esc` returns | – |
 | `F2` / `Ctrl+O` | Toggle preview pane | Preview pane is always visible in results view |
 | `Ctrl+U` / `Ctrl+W` | Clear query / delete previous word | Standard input editing |
 

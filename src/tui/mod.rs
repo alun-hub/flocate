@@ -19,7 +19,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph};
 use ratatui::{Frame, Terminal};
 
 use crate::classify::TypeFlags;
@@ -31,7 +31,7 @@ use crate::search::matcher::{MatchMode, highlight_positions};
 use crate::search::query::Query;
 use crate::search::ranker::{SearchContext, SearchHit};
 use crate::search::set::{HitVerifier, IndexSet};
-use crate::tui::preview::{PreviewData, build_preview_at_line};
+use crate::tui::preview::{PreviewData, TextView, build_preview};
 
 const TUI_TOP_K: usize = 500;
 const TUI_MAX_VERIFIED: usize = 250;
@@ -109,6 +109,18 @@ pub struct TuiState {
     pub current_gen: u64,
     pub preview_key: Option<(u8, u32, Option<usize>)>,
     pub preview: PreviewData,
+    /// The selected file, if it is a text file. Otherwise `preview.body_lines` is shown.
+    pub text: Option<TextView>,
+    /// Keys scroll the preview instead of editing the query.
+    pub preview_focused: bool,
+    /// First line shown in the preview (0-based).
+    preview_top: usize,
+    /// Number of whole lines shown at the last draw.
+    preview_visible: usize,
+    /// Line to scroll into view at the next draw, when the size of the pane is known.
+    preview_reveal: Option<usize>,
+    /// Index into `text.matches`.
+    current_match: usize,
     pub status_notice: Option<String>,
 }
 
@@ -153,6 +165,12 @@ impl TuiState {
             current_gen: 0,
             preview_key: None,
             preview: PreviewData::default(),
+            text: None,
+            preview_focused: false,
+            preview_top: 0,
+            preview_visible: 0,
+            preview_reveal: None,
+            current_match: 0,
             status_notice: None,
         };
         state.active_query = state.build_query();
@@ -379,6 +397,9 @@ impl TuiState {
         self.total_matches = reply.total_matches;
         self.files_scanned = reply.files_scanned;
         self.elapsed_ms = reply.elapsed_ms;
+        if self.active_query.content_query != reply.query.content_query {
+            self.preview_key = None; // the matching lines differ, even in the same file
+        }
         self.active_query = reply.query;
         self.searching = false;
         if self.hits.is_empty() {
@@ -406,6 +427,8 @@ impl TuiState {
         let Some(selected) = self.selected_hit() else {
             self.preview_key = None;
             self.preview = PreviewData::default();
+            self.text = None;
+            self.preview_focused = false;
             return;
         };
         let hit = selected.hit;
@@ -416,10 +439,79 @@ impl TuiState {
         }
         let mut path_buf = Vec::with_capacity(256);
         if let Some((_, entry)) = set.resolve(&hit, &mut path_buf) {
-            self.preview =
-                build_preview_at_line(&path_buf, TypeFlags(entry.type_flags), focus_line);
+            self.preview = build_preview(&path_buf, TypeFlags(entry.type_flags));
+            let pattern = self.active_query.content_query.as_deref();
+            self.show_text(TextView::load(&path_buf, pattern), focus_line);
             self.preview_key = Some(key);
         }
+    }
+
+    /// Show `text` from the top, or at the match on `focus_line` (1-based).
+    fn show_text(&mut self, text: Option<TextView>, focus_line: Option<usize>) {
+        let matches = text.as_ref().map_or(&[][..], |t| &t.matches);
+        self.current_match = focus_line
+            .and_then(|line| matches.iter().position(|&m| m + 1 == line))
+            .unwrap_or(0);
+        self.preview_reveal = matches.get(self.current_match).copied();
+        self.preview_top = 0;
+        self.text = text;
+    }
+
+    fn preview_line_count(&self) -> usize {
+        match &self.text {
+            Some(text) => text.line_count(),
+            None => self.preview.body_lines.len(),
+        }
+    }
+
+    /// 0-based line of the current match in the preview.
+    fn current_match_line(&self) -> Option<usize> {
+        self.text.as_ref()?.matches.get(self.current_match).copied()
+    }
+
+    /// Scroll the preview; the upper limit depends on line wrapping and is applied when drawing.
+    fn scroll_preview(&mut self, delta: isize) {
+        self.preview_reveal = None;
+        self.preview_top = self
+            .preview_top
+            .saturating_add_signed(delta)
+            .min(self.preview_line_count().saturating_sub(1));
+    }
+
+    fn scroll_preview_page(&mut self, down: bool) {
+        let page = self.preview_visible.saturating_sub(1).max(1) as isize;
+        self.scroll_preview(if down { page } else { -page });
+    }
+
+    /// Go to the next or previous matching line in the previewed file, wrapping around at the ends.
+    fn step_match(&mut self, forward: bool) {
+        let count = self.text.as_ref().map_or(0, |t| t.matches.len());
+        if !self.show_preview || count == 0 {
+            self.status_notice = Some(if self.active_query.content_query.is_some() {
+                "No matches in the preview.".into()
+            } else {
+                "Add /text to the query to search inside files.".into()
+            });
+            return;
+        }
+        self.current_match = if forward {
+            (self.current_match + 1) % count
+        } else {
+            (self.current_match + count - 1) % count
+        };
+        self.preview_reveal = self.current_match_line();
+    }
+
+    fn focus_preview(&mut self) {
+        if !self.is_landing_mode() && !self.hits.is_empty() {
+            self.show_preview = true;
+            self.preview_focused = true;
+        }
+    }
+
+    fn toggle_preview(&mut self) {
+        self.show_preview = !self.show_preview;
+        self.preview_focused = false;
     }
 }
 
@@ -609,8 +701,14 @@ pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, 
                                             Some("Cannot open a directory in the editor.".into());
                                     } else {
                                         let fs_path = Path::new(OsStr::from_bytes(&path_buf));
-                                        let focus_line =
-                                            selected.content.as_ref().map(|c| c.line_no);
+                                        // The match shown in the preview, else the first one.
+                                        let focus_line = state
+                                            .current_match_line()
+                                            .filter(|_| state.show_preview)
+                                            .map(|line| line + 1)
+                                            .or(selected.content.as_ref().map(|c| c.line_no));
+                                        let (top, current) =
+                                            (state.preview_top, state.current_match);
                                         tty.suspend();
                                         let edit_res =
                                             open_in_cli_editor(&opts.editor, fs_path, focus_line);
@@ -620,6 +718,11 @@ pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, 
                                         }
                                         state.preview_key = None;
                                         state.refresh_preview_if_needed(&set);
+                                        // Stay at the same place, as far as the edited file allows.
+                                        state.scroll_preview(top as isize);
+                                        let matches =
+                                            state.text.as_ref().map_or(0, |t| t.matches.len());
+                                        state.current_match = current.min(matches.saturating_sub(1));
                                     }
                                 }
                             }
@@ -712,6 +815,26 @@ fn handle_key(state: &mut TuiState, key: KeyEvent) -> KeyOutcome {
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
 
+    if state.preview_focused && !ctrl && !alt {
+        match key.code {
+            KeyCode::Esc | KeyCode::Left | KeyCode::F(5) | KeyCode::Char('q' | 'h') => {
+                state.preview_focused = false;
+            }
+            KeyCode::Down | KeyCode::Char('j') => state.scroll_preview(1),
+            KeyCode::Up | KeyCode::Char('k') => state.scroll_preview(-1),
+            KeyCode::PageDown | KeyCode::Char(' ') => state.scroll_preview_page(true),
+            KeyCode::PageUp => state.scroll_preview_page(false),
+            KeyCode::Home | KeyCode::Char('g') => state.scroll_preview(isize::MIN),
+            KeyCode::End | KeyCode::Char('G') => state.scroll_preview(isize::MAX),
+            KeyCode::Char('n') => state.step_match(true),
+            KeyCode::Char('N' | 'p') => state.step_match(false),
+            KeyCode::Enter => return KeyOutcome::Confirm,
+            KeyCode::F(2) => state.toggle_preview(),
+            _ => {}
+        }
+        return KeyOutcome::None;
+    }
+
     if ctrl {
         return match key.code {
             KeyCode::Char('c') => KeyOutcome::QuitCancel,
@@ -755,7 +878,7 @@ fn handle_key(state: &mut TuiState, key: KeyEvent) -> KeyOutcome {
                 }
             }
             KeyCode::Char('o') => {
-                state.show_preview = !state.show_preview;
+                state.toggle_preview();
                 KeyOutcome::Navigation
             }
             _ => KeyOutcome::None,
@@ -764,6 +887,22 @@ fn handle_key(state: &mut TuiState, key: KeyEvent) -> KeyOutcome {
 
     if alt {
         return match key.code {
+            KeyCode::Char('n') | KeyCode::Char('N') => {
+                state.step_match(true);
+                KeyOutcome::None
+            }
+            KeyCode::Char('p') | KeyCode::Char('P') => {
+                state.step_match(false);
+                KeyOutcome::None
+            }
+            KeyCode::Right => {
+                state.focus_preview();
+                KeyOutcome::Navigation
+            }
+            KeyCode::Left => {
+                state.preview_focused = false;
+                KeyOutcome::None
+            }
             KeyCode::Char(c @ '1'..='8') => {
                 let idx = (c as u8 - b'1') as usize;
                 if state.set_pill(idx) {
@@ -824,7 +963,11 @@ fn handle_key(state: &mut TuiState, key: KeyEvent) -> KeyOutcome {
             KeyOutcome::QueryChanged
         }
         KeyCode::F(2) => {
-            state.show_preview = !state.show_preview;
+            state.toggle_preview();
+            KeyOutcome::Navigation
+        }
+        KeyCode::F(5) => {
+            state.focus_preview();
             KeyOutcome::Navigation
         }
         KeyCode::F(3) => {
@@ -924,6 +1067,10 @@ fn draw_ui(frame: &mut Frame, state: &mut TuiState, set: &IndexSet) {
         draw_results(frame, chunks[0], state, set);
         draw_preview(frame, chunks[1], state);
     } else {
+        if state.preview_focused {
+            state.preview_focused = false;
+            state.status_notice = Some("The window is too narrow for the preview.".into());
+        }
         draw_results(frame, vertical[3], state, set);
     }
 
@@ -1492,14 +1639,12 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, set: &Index
     frame.render_stateful_widget(list, area, &mut state.list_state);
 }
 
-fn draw_preview(frame: &mut Frame, area: Rect, state: &TuiState) {
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(if state.preview.body_title.is_empty() {
-            " Preview ".to_string()
-        } else {
-            format!(" {} ", state.preview.body_title)
-        });
+fn draw_preview(frame: &mut Frame, area: Rect, state: &mut TuiState) {
+    let mut block = Block::default().borders(Borders::ALL).title(preview_title(state));
+    if state.preview_focused {
+        block = block.border_style(Style::default().fg(Color::LightGreen));
+    }
+    let inner = block.inner(area);
 
     if state.preview.metadata_lines.is_empty() {
         let p = Paragraph::new("No file selected.")
@@ -1509,35 +1654,139 @@ fn draw_preview(frame: &mut Frame, area: Rect, state: &TuiState) {
         return;
     }
 
-    let mut lines: Vec<Line> = Vec::new();
+    let width = inner.width as usize;
+    let mut rows: Vec<Line> = Vec::new();
     for m in &state.preview.metadata_lines {
-        lines.push(Line::from(Span::styled(
-            m.as_str(),
-            Style::default().fg(Color::LightCyan),
-        )));
-    }
-    lines.push(Line::from(Span::styled(
-        "─".repeat(area.width.saturating_sub(2) as usize),
-        Style::default().fg(MUTED_UI_FG),
-    )));
-    for (idx, b) in state.preview.body_lines.iter().enumerate() {
-        if state.preview.highlight_body_line == Some(idx) {
-            lines.push(Line::from(Span::styled(
-                b.as_str(),
-                Style::default()
-                    .fg(Color::LightYellow)
-                    .bg(SELECTED_BG)
-                    .add_modifier(Modifier::BOLD),
-            )));
-        } else {
-            lines.push(Line::raw(b.as_str()));
+        for part in wrap_chars(m, width) {
+            rows.push(Line::styled(part, Style::default().fg(Color::LightCyan)));
         }
     }
+    rows.push(Line::styled("─".repeat(width), Style::default().fg(MUTED_UI_FG)));
 
-    let para = Paragraph::new(lines)
-        .block(block)
-        .wrap(Wrap { trim: false });
-    frame.render_widget(para, area);
+    let height = (inner.height as usize).saturating_sub(rows.len());
+    place_preview(state, width, height);
+    let current = state.current_match_line();
+    let mut used = 0;
+    state.preview_visible = 0;
+    for idx in state.preview_top..state.preview_line_count() {
+        if used >= height {
+            break;
+        }
+        let style = if current == Some(idx) {
+            Style::default()
+                .fg(Color::LightYellow)
+                .bg(SELECTED_BG)
+                .add_modifier(Modifier::BOLD)
+        } else if state.text.as_ref().is_some_and(|t| t.matches.binary_search(&idx).is_ok()) {
+            Style::default().fg(Color::LightYellow)
+        } else {
+            Style::default()
+        };
+        let parts = preview_rows(state, idx, width);
+        used += parts.len();
+        if used <= height {
+            state.preview_visible += 1;
+        }
+        rows.extend(parts.into_iter().map(|part| Line::styled(part, style)));
+    }
+    frame.render_widget(Paragraph::new(rows).block(block), area);
+}
+
+fn preview_title(state: &TuiState) -> String {
+    if state.preview.body_title.is_empty() {
+        return " Preview ".to_string();
+    }
+    let mut title = format!(" {}", state.preview.body_title);
+    if let Some(text) = &state.text {
+        if let Some(line) = state.current_match_line() {
+            title.push_str(&format!(
+                " | Match {} of {} (line {})",
+                state.current_match + 1,
+                text.matches.len(),
+                line + 1
+            ));
+        }
+        if text.truncated {
+            title.push_str(" | first 2 MiB");
+        }
+    }
+    title.push(' ');
+    title
+}
+
+/// Apply a pending reveal and keep the last page filled, now that the size of the pane is known.
+fn place_preview(state: &mut TuiState, width: usize, height: usize) {
+    let count = state.preview_line_count();
+    if count == 0 || height == 0 {
+        return;
+    }
+    let rows = |idx: usize| preview_rows(state, idx, width).len();
+    // The first line when as many lines as fit in `budget` rows are shown before `end`.
+    let first_before = |end: usize, mut budget: usize| {
+        let mut first = end;
+        while first > 0 {
+            let n = rows(first - 1);
+            if n > budget {
+                break;
+            }
+            budget -= n;
+            first -= 1;
+        }
+        first
+    };
+
+    let mut top = state.preview_top;
+    if let Some(line) = state.preview_reveal.filter(|&l| l < count) {
+        let visible = line >= top && line - top < height && {
+            (top..=line).map(rows).sum::<usize>() <= height
+        };
+        if !visible {
+            let context = (height / 3).min(height.saturating_sub(rows(line)));
+            top = first_before(line, context);
+        }
+    }
+    top = top.min(first_before(count, height).min(count - 1));
+    state.preview_top = top;
+    state.preview_reveal = None;
+}
+
+/// One line of the preview as it is shown: wrapped, with line numbers for text files.
+fn preview_rows(state: &TuiState, idx: usize, width: usize) -> Vec<String> {
+    let Some(text) = &state.text else {
+        return wrap_chars(&state.preview.body_lines[idx], width);
+    };
+    let gutter = format!("{:>5} │ ", idx + 1);
+    let indent = gutter.chars().count();
+    wrap_chars(&text.line(idx), width.saturating_sub(indent))
+        .into_iter()
+        .enumerate()
+        .map(|(i, part)| {
+            if i == 0 {
+                format!("{gutter}{part}")
+            } else {
+                format!("{:>1$}{part}", "│ ", indent)
+            }
+        })
+        .collect()
+}
+
+/// Split `text` into parts of at most `width` terminal columns. Always returns at least one part.
+fn wrap_chars(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut parts = vec![String::new()];
+    let mut used = 0;
+    for c in text.chars() {
+        let w = if c.is_ascii() { 1 } else { Span::raw(c.to_string()).width() };
+        if used + w > width && used > 0 {
+            parts.push(String::new());
+            used = 0;
+        }
+        used += w;
+        if let Some(part) = parts.last_mut() {
+            part.push(c);
+        }
+    }
+    parts
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect, state: &TuiState) {
@@ -1550,13 +1799,26 @@ fn draw_footer(frame: &mut Frame, area: Rect, state: &TuiState) {
         frame.render_widget(p, area);
         return;
     }
+    if state.preview_focused {
+        let p = Paragraph::new(
+            " Preview:  ↑↓: scroll  PgUp/PgDn: page  Home/End: top/end  n/N: next/previous match  Ctrl+E: edit  Enter: select  Esc: back to results",
+        )
+        .style(Style::default().fg(Color::LightGreen));
+        frame.render_widget(p, area);
+        return;
+    }
     let preview_label = if state.show_preview {
-        "F2: hide preview"
+        "F5: go to preview  F2: hide preview"
     } else {
         "F2: show preview"
     };
+    let next_match = if state.text.as_ref().is_some_and(|t| t.matches.len() > 1) {
+        "  Alt+N/P: next/previous match in file"
+    } else {
+        ""
+    };
     let text = format!(
-        " Enter: select  Ctrl+E: edit  Esc: cancel  ↑↓: move  Alt+↓/↑: jump tier  F3: mode  Ctrl+G /: grep  Tab: type  {preview_label}"
+        " Enter: select  Ctrl+E: edit  Esc: cancel  ↑↓: move{next_match}  Alt+↓/↑: jump tier  F3: mode  Ctrl+G /: grep  Tab: type  {preview_label}"
     );
     let p = Paragraph::new(text).style(Style::default().fg(MUTED_UI_FG));
     frame.render_widget(p, area);
@@ -1745,6 +2007,94 @@ mod tests {
         assert!(st.set_pill(1));
         assert_eq!(TYPE_PILLS[st.active_pill].0, "Dir");
         assert!(st.build_query().type_filter.contains(TypeFlags::DIR));
+    }
+
+    #[test]
+    fn preview_scrolls_and_steps_through_matches() {
+        use crate::tui::preview::TextView;
+        use ratatui::backend::TestBackend;
+
+        let path = std::env::temp_dir().join(format!("flocate-view-{}", std::process::id()));
+        let body: String = (1..=100)
+            .map(|i| match i {
+                2 | 60 | 99 => format!("root {i}\n"),
+                // Wraps, so that rows and lines differ.
+                50..=59 => format!("{}\n", "x".repeat(150)),
+                _ => format!("line {i}\n"),
+            })
+            .collect();
+        std::fs::write(&path, body).unwrap();
+
+        let mut st = TuiState::new(&TuiOptions {
+            initial_input: "x /root".to_string(),
+            initial_mode: MatchMode::Typo,
+            base_types: TypeFlags::NONE,
+            base_excludes: vec![],
+            base_dir: None,
+            no_check: true,
+            editor: EditorConfig::default(),
+        });
+        st.preview.metadata_lines = vec!["Path: x".into()];
+        st.preview.body_title = "Contents".into();
+        st.show_text(TextView::load(path.as_os_str().as_bytes(), Some("root")), Some(2));
+        std::fs::remove_file(&path).unwrap();
+        st.hits = vec![DisplayHit {
+            hit: SearchHit { source: 0, entry_idx: 0, score: 0, kind: MatchKind::Exact },
+            content: None,
+        }];
+
+        let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        let mut draw = |st: &mut TuiState| -> String {
+            term.draw(|f| draw_preview(f, f.area(), st)).unwrap();
+            let buf = term.backend().buffer();
+            buf.content().chunks(60).map(|row| row.iter().map(|c| c.symbol()).collect::<String>() + "\n").collect()
+        };
+        let press = |st: &mut TuiState, code, mods| handle_key(st, KeyEvent::new(code, mods));
+        let none = KeyModifiers::NONE;
+
+        let screen = draw(&mut st);
+        assert!(screen.contains("Match 1 of 3 (line 2)") && screen.contains("    1 │ line 1"), "{screen}");
+
+        // Works without entering the preview; the query is not changed.
+        press(&mut st, KeyCode::Char('n'), KeyModifiers::ALT);
+        let screen = draw(&mut st);
+        assert!(screen.contains("Match 2 of 3 (line 60)") && screen.contains("   60 │ root 60"), "{screen}");
+
+        press(&mut st, KeyCode::F(5), none);
+        assert!(st.preview_focused);
+        press(&mut st, KeyCode::Char('n'), none);
+        assert!(draw(&mut st).contains("   99 │ root 99"));
+        press(&mut st, KeyCode::Char('n'), none);
+        assert!(draw(&mut st).contains("Match 1 of 3"));
+        press(&mut st, KeyCode::Char('N'), KeyModifiers::SHIFT);
+        assert!(draw(&mut st).contains("Match 3 of 3"));
+
+        // Paging never skips a line, also where lines wrap.
+        press(&mut st, KeyCode::Home, none);
+        let mut seen = draw(&mut st);
+        for _ in 0..40 {
+            press(&mut st, KeyCode::PageDown, none);
+            seen.push_str(&draw(&mut st));
+        }
+        for i in 1..=100 {
+            assert!(seen.contains(&format!("{i:>5} │ ")), "line {i} was skipped");
+        }
+        // The last page stays filled, and scrolling up from it takes effect at once.
+        let top = st.preview_top;
+        assert!(top < 90);
+        press(&mut st, KeyCode::End, none);
+        draw(&mut st);
+        assert_eq!(st.preview_top, top);
+        press(&mut st, KeyCode::Up, none);
+        draw(&mut st);
+        assert_eq!(st.preview_top, top - 1);
+
+        // Letters do not reach the query, and Esc returns to the results instead of quitting.
+        press(&mut st, KeyCode::Char('z'), none);
+        assert_eq!(st.input, "x /root");
+        assert_eq!(press(&mut st, KeyCode::Esc, none), KeyOutcome::None);
+        assert!(!st.preview_focused);
+        assert_eq!(press(&mut st, KeyCode::Esc, none), KeyOutcome::QuitCancel);
     }
 
     #[test]

@@ -292,7 +292,7 @@ pub fn run_web_server(
 ) -> Result<(), String> {
     if cfg.is_root {
         return Err(
-            "Refusing to run the unauthenticated Web UI as root. Start it as an unprivileged user (optionally with --system)."
+            "Refusing to run the Web UI as root, since it could then serve every file on this computer. Run `flocate --web` without sudo (it includes the system index), or use `sudo flocate` in the terminal."
                 .to_string(),
         );
     }
@@ -1328,7 +1328,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_unauthenticated_web_server_as_root() {
+    fn refuses_web_server_as_root() {
         let mut cfg = RuntimeConfig::resolve(None, vec![], Some(2));
         cfg.is_root = true;
         let res = run_web_server(

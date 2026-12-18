@@ -6,6 +6,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use crate::classify::TypeFlags;
+use crate::search::content::CompiledNeedle;
 use crate::output::{format_bytes, format_timestamp_local, sanitize_for_terminal};
 
 const MAX_PREVIEW_BYTES: usize = 8 * 1024;
@@ -21,6 +22,76 @@ pub struct PreviewData {
     pub body_lines: Vec<String>,
     /// Optional 0-based index into `body_lines` to highlight (used for content grep matches).
     pub highlight_body_line: Option<usize>,
+}
+
+/// A text file loaded for scrolling in the TUI preview pane.
+#[derive(Debug, Default)]
+pub struct TextView {
+    data: Vec<u8>,
+    /// Byte offset of the start of every line.
+    starts: Vec<usize>,
+    /// 0-based numbers of the lines that contain the search pattern, in order.
+    pub matches: Vec<usize>,
+    /// Only the first [`MAX_FOCUS_PREVIEW_BYTES`] were loaded.
+    pub truncated: bool,
+}
+
+impl TextView {
+    /// Load `path_bytes` if it is a non-empty regular text file, and find the lines matching `pattern`.
+    pub fn load(path_bytes: &[u8], pattern: Option<&str>) -> Option<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(Path::new(OsStr::from_bytes(path_bytes)))
+            .ok()?;
+        if !file.metadata().is_ok_and(|m| m.file_type().is_file()) {
+            return None;
+        }
+        let mut file = file.take(MAX_FOCUS_PREVIEW_BYTES + 1);
+        // Do not read all of a binary file just to reject it.
+        let mut data = Vec::new();
+        file.by_ref().take(512).read_to_end(&mut data).ok()?;
+        if data.is_empty() || data.contains(&0) {
+            return None;
+        }
+        file.read_to_end(&mut data).ok()?;
+        let truncated = data.len() as u64 > MAX_FOCUS_PREVIEW_BYTES;
+        data.truncate(MAX_FOCUS_PREVIEW_BYTES as usize);
+        Some(Self::from_bytes(data, truncated, pattern))
+    }
+
+    fn from_bytes(data: Vec<u8>, truncated: bool, pattern: Option<&str>) -> Self {
+        let mut starts = vec![0];
+        starts.extend(memchr::memchr_iter(b'\n', &data).map(|p| p + 1).filter(|&p| p < data.len()));
+        let mut view = Self { data, starts, matches: Vec::new(), truncated };
+        if let Some(pattern) = pattern.map(str::trim).filter(|p| !p.is_empty()) {
+            let needle = CompiledNeedle::new(pattern);
+            view.matches = (0..view.line_count())
+                .filter(|&i| needle.matches_line(view.raw_line(i)))
+                .collect();
+        }
+        view
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.starts.len()
+    }
+
+    fn raw_line(&self, idx: usize) -> &[u8] {
+        let end = self.starts.get(idx + 1).copied().unwrap_or(self.data.len());
+        let mut line = &self.data[self.starts[idx]..end];
+        while let [rest @ .., b'\n' | b'\r'] = line {
+            line = rest;
+        }
+        line
+    }
+
+    /// Line `idx` (0-based), safe to print and limited in length.
+    pub fn line(&self, idx: usize) -> String {
+        let raw = self.raw_line(idx);
+        let raw = &raw[..raw.len().min(MAX_PREVIEW_LINE_BYTES)];
+        sanitize_for_terminal(String::from_utf8_lossy(raw).replace('\t', "    ").as_bytes())
+    }
 }
 
 /// Inspect a raw path on disk (`lstat` + safe bounded read) for the TUI preview pane.
@@ -338,6 +409,20 @@ mod tests {
         assert_eq!(format_mode(libc::S_IFREG | 0o644), "-rw-r--r-- (0644)");
         assert_eq!(format_mode(libc::S_IFDIR | 0o755), "drwxr-xr-x (0755)");
         assert_eq!(format_mode(libc::S_IFLNK | 0o777), "lrwxrwxrwx (0777)");
+    }
+
+    #[test]
+    fn text_view_splits_lines_and_finds_all_matching_lines() {
+        let load = |data: &[u8], pattern| TextView::from_bytes(data.to_vec(), false, pattern);
+        let v = load(b"Root\r\n\n\tx \x1b[31m root root\nlast", Some("root"));
+        assert_eq!(v.line_count(), 4);
+        assert_eq!(v.matches, vec![0, 2]);
+        assert_eq!(v.line(0), "Root");
+        assert_eq!(v.line(1), "");
+        assert!(v.line(2).starts_with("    x ") && !v.line(2).contains('\x1b'));
+        assert_eq!(v.line(3), "last");
+        assert_eq!(load(b"a\nb\n", None).line_count(), 2);
+        assert_eq!(load("x\nSÖKORD\nsökord".as_bytes(), Some("sökord")).matches, vec![1, 2]);
     }
 
     #[test]

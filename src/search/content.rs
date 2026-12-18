@@ -284,7 +284,7 @@ fn scan_wave(
     }
 }
 
-struct CompiledNeedle {
+pub(crate) struct CompiledNeedle {
     lower_bytes: Vec<u8>,
     is_ascii: bool,
     first_lo: u8,
@@ -292,7 +292,7 @@ struct CompiledNeedle {
 }
 
 impl CompiledNeedle {
-    fn new(pattern: &str) -> Self {
+    pub(crate) fn new(pattern: &str) -> Self {
         let is_ascii = pattern.is_ascii();
         let lower_bytes = if is_ascii {
             pattern.as_bytes().iter().map(|b| b.to_ascii_lowercase()).collect()
@@ -307,6 +307,23 @@ impl CompiledNeedle {
             first_lo,
             first_hi,
         }
+    }
+
+    /// Whether a single line contains the pattern, by the same rules as [`Self::find_first_match`].
+    pub(crate) fn matches_line(&self, line: &[u8]) -> bool {
+        if self.lower_bytes.is_empty() {
+            return false;
+        }
+        if self.is_ascii {
+            return find_ascii_ci(line, &self.lower_bytes, self.first_lo, self.first_hi).is_some();
+        }
+        memmem::find(line, &self.lower_bytes).is_some()
+            || (!line.is_ascii()
+                && memmem::find(
+                    String::from_utf8_lossy(line).to_lowercase().as_bytes(),
+                    &self.lower_bytes,
+                )
+                .is_some())
     }
 
     fn find_first_match(&self, haystack: &[u8]) -> Option<ContentMatch> {
