@@ -2,7 +2,7 @@
 # such as COPR have no network access.
 
 Name:           flocate
-Version:        0.60
+Version:        0.61
 Release:        1%{?dist}
 Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
 
@@ -101,6 +101,10 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %{_userunitdir}/flocate-web.service
 
 %changelog
+* Fri Dec 18 2026 alun <alun@localhost> - 0.61-1
+- Release 0.61: Count only visible entries in the number of indexed files
+- Build offline from vendored crates, run the tests and ship third-party licenses
+
 * Fri Dec 18 2026 alun <alun@localhost> - 0.60-1
 - Release 0.60: Search the personal and the shared system index together by default
 - Add --user to search only the personal index
