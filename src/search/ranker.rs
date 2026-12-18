@@ -6,7 +6,6 @@ use rayon::prelude::*;
 use crate::classify::TypeFlags;
 use crate::index::format::{EntryRecord, IndexFile, NO_PARENT};
 use crate::search::matcher::{MatchKind, match_term_with_mode, passes_prefilter_mode};
-use crate::security::VisibilityChecker;
 use crate::search::query::Query;
 
 /// Ranked search hit referencing an entry inside an `IndexFile`.
@@ -15,6 +14,19 @@ pub struct SearchHit {
     pub entry_idx: u32,
     pub score: i32,
     pub kind: MatchKind,
+    /// Which index of an `IndexSet` the entry belongs to (`SOURCE_OWN` or `SOURCE_SHARED`).
+    pub source: u8,
+}
+
+impl SearchHit {
+    /// Best score first, then deterministic by index and entry.
+    pub fn cmp_rank(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .score
+            .cmp(&self.score)
+            .then_with(|| self.source.cmp(&other.source))
+            .then_with(|| self.entry_idx.cmp(&other.entry_idx))
+    }
 }
 
 /// Contextual hints used for ranking tie-breakers (cwd, home, current time).
@@ -52,31 +64,6 @@ pub struct SearchStats {
     pub total_matches: usize,
 }
 
-/// Like [`search_index_cancellable`], but drops entries in directories the current user cannot list
-/// BEFORE counting and applying `top_k`. Otherwise `total_matches` would reveal whether hidden
-/// files exist, and hidden hits could crowd visible ones out of the result.
-pub fn search_visible_cancellable(
-    index: &IndexFile,
-    query: &Query,
-    ctx: &SearchContext,
-    cancel: Option<&AtomicBool>,
-    top_k: Option<usize>,
-) -> Option<(Vec<SearchHit>, SearchStats)> {
-    let (mut hits, mut stats) = search_index_cancellable(index, query, ctx, cancel, None)?;
-    let entries = index.entries();
-    let mut vis = VisibilityChecker::default();
-    hits.retain(|hit| {
-        entries
-            .get(hit.entry_idx as usize)
-            .is_some_and(|e| vis.is_parent_visible(index, e))
-    });
-    stats.total_matches = hits.len();
-    if let Some(k) = top_k {
-        hits.truncate(k);
-    }
-    Some((hits, stats))
-}
-
 /// Execute a parallel search against `index` and return ranked hits sorted best-first.
 pub fn search_index(
     index: &IndexFile,
@@ -96,6 +83,34 @@ pub fn search_index_cancellable(
     ctx: &SearchContext,
     cancel: Option<&AtomicBool>,
     top_k: Option<usize>,
+) -> Option<(Vec<SearchHit>, SearchStats)> {
+    let (mut hits, stats) = match_index(index, query, ctx, cancel)?;
+    rank_hits(&mut hits, top_k);
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return None;
+    }
+    Some((hits, stats))
+}
+
+/// Sort `hits` best-first, keeping only the best `top_k` if given.
+pub(crate) fn rank_hits(hits: &mut Vec<SearchHit>, top_k: Option<usize>) {
+    // If fewer hits are needed than total matches, partition first in O(N).
+    if let Some(k) = top_k {
+        if k > 0 && hits.len() > k {
+            hits.select_nth_unstable_by(k, SearchHit::cmp_rank);
+            hits.truncate(k);
+        }
+    }
+    // Deterministic sort: highest score first, then entry_idx ascending.
+    hits.par_sort_unstable_by(SearchHit::cmp_rank);
+}
+
+/// Find and score all matches in `index`, in no particular order.
+pub(crate) fn match_index(
+    index: &IndexFile,
+    query: &Query,
+    ctx: &SearchContext,
+    cancel: Option<&AtomicBool>,
 ) -> Option<(Vec<SearchHit>, SearchStats)> {
     let is_cancelled = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
 
@@ -194,7 +209,7 @@ pub fn search_index_cancellable(
     let type_filter = query.type_filter;
     let term_count = query.terms.len();
 
-    let (mut hits, prefilter_passed): (Vec<SearchHit>, usize) = entries
+    let (hits, prefilter_passed): (Vec<SearchHit>, usize) = entries
         .par_chunks(chunk_size)
         .enumerate()
         .map(|(chunk_idx, chunk)| {
@@ -321,6 +336,7 @@ pub fn search_index_cancellable(
                     entry_idx: (base_idx + offset) as u32,
                     score: final_score,
                     kind: hit_kind,
+                    source: 0,
                 });
             }
 
@@ -342,27 +358,6 @@ pub fn search_index_cancellable(
     }
 
     let total_matches = hits.len();
-
-    let cmp = |a: &SearchHit, b: &SearchHit| {
-        b.score
-            .cmp(&a.score)
-            .then_with(|| a.entry_idx.cmp(&b.entry_idx))
-    };
-
-    // If `top_k` is set and fewer hits are needed than total matches, partition first in O(N).
-    if let Some(k) = top_k {
-        if k > 0 && hits.len() > k {
-            hits.select_nth_unstable_by(k, cmp);
-            hits.truncate(k);
-        }
-    }
-
-    // Deterministic sort: highest score first, then entry_idx ascending.
-    hits.par_sort_unstable_by(cmp);
-
-    if is_cancelled() {
-        return None;
-    }
 
     Some((
         hits,
@@ -421,7 +416,7 @@ fn basename_segment(path: &[u8]) -> &[u8] {
 }
 
 #[inline]
-fn path_is_under(path: &[u8], prefix: &[u8]) -> bool {
+pub(crate) fn path_is_under(path: &[u8], prefix: &[u8]) -> bool {
     if prefix == b"/" {
         return path.starts_with(b"/");
     }

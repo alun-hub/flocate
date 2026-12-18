@@ -944,9 +944,8 @@
         }
         const count = Number(data.entry_count).toLocaleString();
         const dirs = Number(data.dir_count).toLocaleString();
-        const scope = data.is_system ? "system index" : "user index";
         landingStats.textContent =
-          `${count} entries across ${dirs} directories (${data.size_human}) · updated ${data.created_at} · ${scope}`;
+          `${count} entries across ${dirs} directories (${data.size_human}) · updated ${data.updated} · ${data.scope}`;
       } catch {
         landingStats.textContent = "Unable to connect to local flocate server.";
       }

@@ -15,10 +15,11 @@ use flocate::output::{
     OutputOptions, format_bytes, format_timestamp_local, sanitize_for_terminal,
     stdin_and_stdout_are_tty, stdout_is_tty, write_content_hits, write_hits,
 };
-use flocate::search::content::{DEFAULT_MAX_GREP_FILE_SIZE, search_content_cancellable};
+use flocate::search::content::DEFAULT_MAX_GREP_FILE_SIZE;
 use flocate::search::matcher::MatchMode;
 use flocate::search::query::Query;
-use flocate::search::ranker::{SearchContext, search_index};
+use flocate::search::ranker::SearchContext;
+use flocate::search::set::IndexSet;
 use flocate::security::{
     drop_privileges_permanently, is_running_as_root, open_system_index_and_drop,
 };
@@ -48,9 +49,13 @@ struct Cli {
     #[arg(long = "config", value_name = "PATH")]
     config: Option<PathBuf>,
 
-    /// Search the shared root-built system index (/var/cache/flocate/index.floc) with visibility filtering
+    /// Search only the shared root-built system index (/var/cache/flocate/index.floc)
     #[arg(long)]
     system: bool,
+
+    /// Search only your own index, not the shared system index
+    #[arg(long, conflicts_with = "system")]
+    user: bool,
 
     /// Generate shell completion script (bash, zsh, fish) and print to stdout
     #[arg(long = "completions", value_name = "SHELL")]
@@ -147,21 +152,33 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    // Security boundary: if searching the shared system index (`--system`), open ONLY the
-    // hardcoded system index path and permanently drop any elevated GID immediately.
+    // Security boundary: if the shared system index may be searched, open ONLY the hardcoded
+    // system index path and permanently drop any elevated GID immediately.
     // For all other operations, drop privileges immediately before touching any files.
-    let preopened_system_index: Option<IndexFile> =
-        if cli.system && !cli.update && !cli.stats {
+    let searching = !cli.update && !cli.stats;
+    let mut system_index_error: Option<IndexError> = None;
+    let system_index: Option<Arc<IndexFile>> =
+        if cli.system && searching {
             if cli.db.is_some() {
                 let _ = drop_privileges_permanently();
                 eprintln!("flocate: --system cannot be combined with --db.");
                 return ExitCode::from(2);
             }
             match open_system_index_and_drop() {
-                Ok(idx) => Some(idx),
+                Ok(idx) => Some(Arc::new(idx)),
                 Err(e) => {
                     eprintln!("flocate: {e}");
                     return ExitCode::from(2);
+                }
+            }
+        } else if searching && !cli.user && cli.db.is_none() && !is_running_as_root() {
+            // Searched in addition to the user's own index. It is optional, so a missing or
+            // private system index is not an error as long as the user has an index.
+            match open_system_index_and_drop() {
+                Ok(idx) => Some(Arc::new(idx)),
+                Err(e) => {
+                    system_index_error = Some(e);
+                    None
                 }
             }
         } else {
@@ -214,16 +231,14 @@ fn main() -> ExitCode {
             eprintln!("flocate: Web UI is disabled in config.toml ([web] enabled = false). Exiting.");
             return ExitCode::SUCCESS;
         }
-        let enforce_visibility = cli.system && !is_running_as_root();
         let web_opts = WebServerOptions {
             bind: cli.bind.unwrap_or_else(|| cfg.web.bind.clone()),
             port: cli.port.unwrap_or(cfg.web.port),
             open_browser: cli.open || cfg.web.open_browser,
             no_check: cli.no_check,
-            enforce_visibility,
             is_system: cli.system,
         };
-        return match run_web_server(cfg, web_opts, preopened_system_index) {
+        return match run_web_server(cfg, web_opts, system_index) {
             Ok(()) => ExitCode::SUCCESS,
             Err(msg) => {
                 eprintln!("flocate: {msg}");
@@ -260,65 +275,93 @@ fn main() -> ExitCode {
         }
     }
 
-    let enforce_visibility = cli.system && !is_running_as_root();
-
-    if cli.interactive || (query.is_empty() && stdin_and_stdout_are_tty()) {
-        return run_interactive(&cfg, &cli, &query, preopened_system_index, enforce_visibility);
-    }
-
-    if query.is_empty() {
+    let interactive = cli.interactive || (query.is_empty() && stdin_and_stdout_are_tty());
+    if !interactive && query.is_empty() {
         let mut cmd = Cli::command();
         let _ = cmd.print_help();
         eprintln!();
         return ExitCode::from(2);
     }
 
-    run_search(&cfg, &query, &cli, preopened_system_index, enforce_visibility)
+    let set = match open_index_set(&cfg, &cli, system_index, system_index_error, interactive) {
+        Ok(set) => set,
+        Err(code) => return code,
+    };
+    if interactive {
+        run_interactive(&cfg, &cli, &query, set)
+    } else {
+        run_search(&query, &cli, &set)
+    }
+}
+
+/// Open the user's own index and combine it with `system_index`. If there is no index at all,
+/// offer to build one when `interactive`.
+fn open_index_set(
+    cfg: &RuntimeConfig,
+    cli: &Cli,
+    system_index: Option<Arc<IndexFile>>,
+    system_index_error: Option<IndexError>,
+    interactive: bool,
+) -> Result<IndexSet, ExitCode> {
+    if cli.system {
+        // Root may see everything, so the visibility filter would only cost time.
+        return Ok(if is_running_as_root() {
+            IndexSet::new(system_index, None)
+        } else {
+            IndexSet::new(None, system_index)
+        });
+    }
+    // Absent or private system indexes are normal; a broken one is worth mentioning.
+    match &system_index_error {
+        None | Some(IndexError::NotFound(_)) => {}
+        Some(IndexError::Io(e)) if e.kind() == io::ErrorKind::PermissionDenied => {}
+        Some(e) => eprintln!("flocate: ignoring the system index: {e}"),
+    }
+
+    let own = match IndexFile::open(&cfg.db_path) {
+        Ok(own) => Some(Arc::new(own)),
+        Err(IndexError::NotFound(_)) if system_index.is_some() => None,
+        Err(e) if system_index.is_some() => {
+            eprintln!("flocate: ignoring your own index: {e}");
+            None
+        }
+        Err(e @ IndexError::NotFound(_)) if interactive => {
+            match prompt_initial_index_on_tty(cfg) {
+                Ok(true) => {}
+                Ok(false) => {
+                    eprintln!("flocate: skipped initial indexing. Run `flocate --update` when ready.");
+                    return Err(ExitCode::from(1));
+                }
+                Err(()) => {
+                    eprintln!("flocate: {e}");
+                    return Err(ExitCode::from(2));
+                }
+            }
+            if run_update(cfg, false) != ExitCode::SUCCESS {
+                return Err(ExitCode::from(2));
+            }
+            match IndexFile::open(&cfg.db_path) {
+                Ok(own) => Some(Arc::new(own)),
+                Err(e) => {
+                    eprintln!("flocate: {e}");
+                    return Err(ExitCode::from(2));
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("flocate: {e}");
+            return Err(ExitCode::from(2));
+        }
+    };
+    Ok(IndexSet::new(own, system_index))
 }
 
 fn run_interactive(
     cfg: &RuntimeConfig,
     cli: &Cli,
     base_query: &Query,
-    preopened: Option<IndexFile>,
-    enforce_visibility: bool,
+    set: IndexSet,
 ) -> ExitCode {
-    let index = match preopened {
-        Some(i) => Arc::new(i),
-        None => match IndexFile::open(&cfg.db_path) {
-            Ok(i) => Arc::new(i),
-            Err(IndexError::NotFound(_)) => match prompt_initial_index_on_tty(cfg) {
-                Ok(true) => {
-                    if run_update(cfg, false) != ExitCode::SUCCESS {
-                        return ExitCode::from(2);
-                    }
-                    match IndexFile::open(&cfg.db_path) {
-                        Ok(i) => Arc::new(i),
-                        Err(e) => {
-                            eprintln!("flocate: {e}");
-                            return ExitCode::from(2);
-                        }
-                    }
-                }
-                Ok(false) => {
-                    eprintln!("flocate: skipped initial indexing. Run `flocate --update` when ready.");
-                    return ExitCode::from(1);
-                }
-                Err(()) => {
-                    eprintln!(
-                        "flocate: No index found at {}. Run `flocate --update` first.",
-                        cfg.db_path.display()
-                    );
-                    return ExitCode::from(2);
-                }
-            },
-            Err(e) => {
-                eprintln!("flocate: {e}");
-                return ExitCode::from(2);
-            }
-        },
-    };
-
     let mut initial_input = cli
         .query
         .iter()
@@ -354,11 +397,10 @@ fn run_interactive(
         base_excludes: cli_only.excludes,
         base_dir: cli_only.dir_filter,
         no_check: cli.no_check,
-        enforce_visibility,
         editor: cfg.editor.clone(),
     };
 
-    match run_tui(index, opts) {
+    match run_tui(Arc::new(set), opts) {
         Ok(Some(path)) => match write_selected_path(&path, cli.print0) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
@@ -522,24 +564,7 @@ fn run_stats(cfg: &RuntimeConfig) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn run_search(
-    cfg: &RuntimeConfig,
-    query: &Query,
-    cli: &Cli,
-    preopened: Option<IndexFile>,
-    enforce_visibility: bool,
-) -> ExitCode {
-    let index = match preopened {
-        Some(i) => i,
-        None => match IndexFile::open(&cfg.db_path) {
-            Ok(i) => i,
-            Err(e) => {
-                eprintln!("flocate: {e}");
-                return ExitCode::from(2);
-            }
-        },
-    };
-
+fn run_search(query: &Query, cli: &Cli, set: &IndexSet) -> ExitCode {
     let ctx = SearchContext::current();
     let is_tty = stdout_is_tty();
     let limit = cli.limit.or(if is_tty && !cli.print0 {
@@ -553,26 +578,18 @@ fn run_search(
         plain: cli.plain,
         print0: cli.print0,
         no_check: cli.no_check,
-        enforce_visibility,
         limit,
     };
 
     let stdout = io::stdout();
     let res = if query.content_query.is_some() {
-        let (hits, _) = search_content_cancellable(
-            &index,
-            query,
-            &ctx,
-            None,
-            limit,
-            DEFAULT_MAX_GREP_FILE_SIZE,
-            enforce_visibility,
-        )
-        .unwrap_or_default();
-        write_content_hits(stdout.lock(), &index, &hits, query, opts)
+        let (hits, _) = set
+            .search_content(query, &ctx, None, limit, DEFAULT_MAX_GREP_FILE_SIZE)
+            .unwrap_or_default();
+        write_content_hits(stdout.lock(), set, &hits, query, opts)
     } else {
-        let (hits, _stats) = search_index(&index, query, &ctx);
-        write_hits(stdout.lock(), &index, &hits, query, opts)
+        let (hits, _) = set.search(query, &ctx, None, None).unwrap_or_default();
+        write_hits(stdout.lock(), set, &hits, query, opts)
     };
 
     match res {

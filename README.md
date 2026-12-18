@@ -49,7 +49,7 @@
   - Open selected files directly in your configured CLI editor (`[editor] cli` via `Ctrl+E` in TUI) or graphical editor (`[editor] gui` via **Open** / `Ctrl+E` in Web UI), jumping straight to the matched line for `/grep` hits.
 - **Security-first design**:
   - Local Web UI binds strictly to loopback (`127.0.0.1` / `::1`), refuses running as `root`, enforces fail-closed `Host` validation, CSRF header checks, and 256-bit per-session token authentication (`HttpOnly; SameSite=Strict` cookie + `0600` token file).
-  - Shared root system index (`--system`) opens `/var/cache/flocate/index.floc` with `O_NOFOLLOW`, permanently drops elevated privileges immediately, and verifies `R_OK | X_OK` across every ancestor directory before displaying any result.
+  - Shared root system index opens `/var/cache/flocate/index.floc` with `O_NOFOLLOW`, permanently drops elevated privileges immediately, and verifies `R_OK | X_OK` across every ancestor directory before displaying any result.
 - **Incremental updates & automation**: Reuses unchanged directories via `(dev_id, inode, mtime, ctime)` with `UNCERTAIN` race protection, `rules_hash` auto-rebuild, `flock`, atomic `fsync` + `rename`, and `systemd` user/system timers.
 
 ---
@@ -70,7 +70,7 @@ Nothing is indexed or started on installation. Enable the timer for the index yo
 # Your home directory, updated about every 30 minutes
 systemctl --user enable --now flocate-update.timer
 
-# The whole system, updated daily and searchable by all users with `flocate --system`
+# The whole system, updated daily and included when any user runs `flocate`
 sudo flocate --update
 sudo systemctl enable --now flocate-update.timer
 ```
@@ -99,6 +99,8 @@ install -Dm755 target/release/flocate ~/.local/bin/flocate
 # 1. Build your personal index ($HOME by default, or / when run as root)
 flocate --update
 
+#    (optional if root has built the system index)
+
 # 2. Launch the interactive TUI (draws on /dev/tty, prints chosen path to stdout)
 flocate
 
@@ -113,6 +115,8 @@ flocate @conf -g "listen 8080"   # Index-guided content grep inside config files
 flocate "my file" !bak           # Quoted phrase with inline exclusion
 flocate --stats                  # Show index statistics and type breakdown
 ```
+
+A search covers everything you may see: your own index (by default `$HOME`) and, if root has built one, the shared system index, without duplicates. Entries in directories you cannot list are never shown. Use `--user` or `--system` to search only one of them.
 
 ---
 

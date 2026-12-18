@@ -35,7 +35,8 @@ _flocate() {
 '--port=[Override listen port for --web (default\: 7878)]:PORT:_default' \
 '--update[Update the search index]' \
 '--full[Force a full reindex (used with --update)]' \
-'--system[Search the shared root-built system index (/var/cache/flocate/index.floc) with visibility filtering]' \
+'--system[Search only the shared root-built system index (/var/cache/flocate/index.floc)]' \
+'(--system)--user[Search only your own index, not the shared system index]' \
 '--stats[Show index statistics]' \
 '-0[NUL-separated raw output for scripts (xargs -0)]' \
 '--print0[NUL-separated raw output for scripts (xargs -0)]' \

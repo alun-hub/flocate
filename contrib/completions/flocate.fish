@@ -17,7 +17,8 @@ complete -c flocate -l bind -d 'Override bind address for --web (default: 127.0.
 complete -c flocate -l port -d 'Override listen port for --web (default: 7878)' -r
 complete -c flocate -l update -d 'Update the search index'
 complete -c flocate -l full -d 'Force a full reindex (used with --update)'
-complete -c flocate -l system -d 'Search the shared root-built system index (/var/cache/flocate/index.floc) with visibility filtering'
+complete -c flocate -l system -d 'Search only the shared root-built system index (/var/cache/flocate/index.floc)'
+complete -c flocate -l user -d 'Search only your own index, not the shared system index'
 complete -c flocate -l stats -d 'Show index statistics'
 complete -c flocate -s 0 -l print0 -d 'NUL-separated raw output for scripts (xargs -0)'
 complete -c flocate -l plain -d 'Print plain paths without colors or badges'

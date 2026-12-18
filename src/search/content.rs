@@ -75,18 +75,35 @@ pub fn search_content_cancellable(
     max_file_size: u64,
     enforce_visibility: bool,
 ) -> Option<(Vec<ContentSearchHit>, ContentSearchStats)> {
+    // Stage 1: Filter candidate entries in RAM using the fast index search.
+    let (candidate_hits, _) = search_index_cancellable(index, query, ctx, cancel, None)?;
+    search_content_in(
+        index,
+        candidate_hits,
+        query,
+        cancel,
+        max_results,
+        max_file_size,
+        enforce_visibility,
+    )
+}
+
+/// Stage 2 of [`search_content_cancellable`]: search inside the files of already ranked hits.
+pub fn search_content_in(
+    index: &IndexFile,
+    candidate_hits: Vec<SearchHit>,
+    query: &Query,
+    cancel: Option<&AtomicBool>,
+    max_results: Option<usize>,
+    max_file_size: u64,
+    enforce_visibility: bool,
+) -> Option<(Vec<ContentSearchHit>, ContentSearchStats)> {
     let pattern = query.content_query.as_deref()?.trim();
     if pattern.is_empty() {
         return Some((Vec::new(), ContentSearchStats::default()));
     }
 
     let is_cancelled = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
-    if is_cancelled() {
-        return None;
-    }
-
-    // Stage 1: Filter candidate entries in RAM using the fast index search.
-    let (candidate_hits, _) = search_index_cancellable(index, query, ctx, cancel, None)?;
     if is_cancelled() {
         return None;
     }
@@ -157,12 +174,7 @@ pub fn search_content_cancellable(
     }
 
     // Sort deterministically by filename/context/noise score DESC, then entry_idx ASC.
-    results.par_sort_unstable_by(|a, b| {
-        b.hit
-            .score
-            .cmp(&a.hit.score)
-            .then_with(|| a.hit.entry_idx.cmp(&b.hit.entry_idx))
-    });
+    results.par_sort_unstable_by(|a, b| a.hit.cmp_rank(&b.hit));
 
     if let Some(lim) = max_results {
         results.truncate(lim);

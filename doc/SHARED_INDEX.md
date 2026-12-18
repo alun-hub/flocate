@@ -20,11 +20,14 @@ directory permissions and enumerate every filename on the host simply by reading
 1. **Default isolation:** By default, `/var/cache/flocate/index.floc` is created with mode `0600`
    (root-only) unless the admin has created the system group `flocate` (section 3), and user indexes live in `~/.cache/flocate/index.floc` (`0600`).
 2. **Never setuid-root:** `flocate` must never be installed setuid-root.
-3. **Zero path leakage:** When a non-root user queries the shared system index (`flocate --system`),
+3. **Zero path leakage:** When a non-root user searches the shared system index (included by
+   default, or alone with `flocate --system`),
    they must only see entries whose parent directory they can list and traverse (`R_OK | X_OK`)
    and whose path passes `lstat(2)` under their real credentials.
-4. **No `--no-check` bypass:** Visibility checks are mandatory for non-root `--system` queries
-   regardless of `--no-check`.
+4. **No `--no-check` bypass:** Visibility checks are mandatory for every entry from the shared
+   index when searched by a non-root user, regardless of `--no-check`.
+5. **No indirect leakage:** Hidden entries are removed before matches are counted, cut off or read,
+   so result counts do not reveal them.
 
 ---
 
@@ -33,7 +36,7 @@ directory permissions and enumerate every filename on the host simply by reading
 | Approach | Security | Performance | Complexity | Verdict |
 |---|---|---|---|---|
 | **A. User-only index (default)** | Strongest (no shared data) | Fast | Minimal | Default out of the box |
-| **B. Setgid `flocate` + immediate `setresgid` drop + `access`/`lstat` filter** (same model as `plocate`) | High (small privileged window: single `open` of hardcoded path) | Native `mmap` speed (~6 ms/1M entries) | Low | **Implemented for `--system`** |
+| **B. Setgid `flocate` + immediate `setresgid` drop + `access`/`lstat` filter** (same model as `plocate`) | High (small privileged window: single `open` of hardcoded path) | Native `mmap` speed (~6 ms/1M entries) | Low | **Implemented** |
 | **C. Dedicated local socket daemon (`flocated`)** | Strongest isolation (user never maps full index) | Extra IPC latency + persistent daemon | High | Optional future work |
 
 ### Why Approach B?
@@ -64,7 +67,7 @@ shared index becomes available as soon as root builds it:
 ```bash
 sudo flocate --update                               # now
 sudo systemctl enable --now flocate-update.timer    # daily
-flocate --system ngnix @conf                        # as any user
+flocate ngnix @conf                                 # as any user
 ```
 
 To keep the system index private to root, set `db_path` in `/etc/flocate/config.toml` to another
@@ -84,8 +87,8 @@ sudo chgrp flocate /usr/bin/flocate
 sudo chmod 2755 /usr/bin/flocate
 
 # 4. Query the shared system index as any normal user
-flocate --system ngnix @conf
-flocate --system -i
+flocate ngnix @conf
+flocate -i
 ```
 
 Every `flocate --update` run by root, including systemd's `flocate-update.service`, sets

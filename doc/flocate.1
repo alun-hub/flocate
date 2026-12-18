@@ -30,6 +30,9 @@ written in Rust. It indexes filesystem paths and lightweight metadata into a com
 .RI ( index.floc )
 and supports case-insensitive multi-term search, spaces in filenames, subword Damerau-Levenshtein typo tolerance, file type classification, index-guided parallel content grep, and an interactive terminal UI.
 .PP
+A search covers everything the user may see: their own index and, if root has built one, the shared system index (see
+.BR "WHAT IS SEARCHED" ).
+.PP
 When invoked with no query arguments in an interactive terminal,
 .B flocate
 launches the TUI on
@@ -62,14 +65,17 @@ Use an explicit TOML configuration file instead of
 Use an explicit index file path.
 .TP
 .B \-\-system
-Search the shared root-built system index
+Search only the shared root-built system index
 .RI ( /var/cache/flocate/index.floc ).
-When invoked by a non-root user, privileges are dropped permanently immediately after opening the index and directory visibility checks
+Whenever a non-root user searches this index, with or without this option, privileges are dropped permanently immediately after opening the index and directory visibility checks
 .RI ( access (2)
 +
 .IR lstat (2))
 are strictly enforced regardless of
 .BR \-\-no\-check .
+.TP
+.B \-\-user
+Search only your own index, not the shared system index.
 .TP
 .BI \-\-threads " N"
 Override the number of parallel indexing threads.
@@ -119,9 +125,7 @@ Emit raw uncolored paths even in a terminal.
 .B \-\-no\-check
 Skip lazy
 .BR lstat (2)
-existence verification before displaying results (ignored for non-root
-.B \-\-system
-queries).
+existence verification before displaying results (ignored for entries from the shared system index, unless run by root).
 .TP
 .BR \-i ", " \-\-interactive
 Launch the interactive TUI rendered on
@@ -250,6 +254,28 @@ System-wide configuration file.
 .TP
 .I /usr/share/doc/flocate/flocate.example.toml
 Commented example configuration (RPM package).
+.SH WHAT IS SEARCHED
+.TP
+.B flocate QUERY
+Your own index and the shared system index together. If only one of them exists, that one is searched.
+.TP
+.B flocate \-\-user QUERY
+Only your own index.
+.TP
+.B flocate \-\-system QUERY
+Only the shared system index.
+.TP
+.B flocate \-\-db PATH QUERY
+Only the given index.
+.TP
+.B sudo flocate QUERY
+Root's own index, which is the system index, without visibility filtering.
+.PP
+Files below the roots of your own index (by default
+.BR $HOME )
+are taken from your own index, which is normally updated more often and follows your exclude rules. Everything else comes from the system index. If your own index is more than 24 hours older than the system index, files below its roots are taken from both, without duplicates, so that new files are still found.
+.PP
+The TUI and the Web UI show which indexes are searched and when they were updated. They keep using the system index that existed when they were started.
 .SH AUTOMATIC UPDATES
 Installing the package does not build an index or start anything. Enable one of the systemd timers below to keep an index up to date. The system timer and the user timer are independent and can be used together.
 .SS Whole system, as root
@@ -265,10 +291,8 @@ sudo systemctl enable \-\-now flocate\-update.timer
 .fi
 .PP
 Root searches this index with
-.BR "sudo flocate" ,
-and all users with
-.B "flocate \-\-system"
-(see
+.BR "sudo flocate" .
+It is also included when other users search (see
 .BR "SHARED SYSTEM INDEX" ).
 .SS Home directory, as a regular user
 Build the index of
@@ -315,14 +339,7 @@ OnCalendar=*\-*\-* 00/6:00:00
 .SH SHARED SYSTEM INDEX
 The RPM package creates the system group
 .B flocate
-and installs the binary setgid to it, so once root has built the system index every user can search it:
-.PP
-.nf
-.RS
-flocate \-\-system ngnix @conf
-flocate \-\-system \-i
-.RE
-.fi
+and installs the binary setgid to it, so once root has built the system index it is included in every user's searches.
 .PP
 Users only see files in directories they can list themselves. Do not add users to the
 .B flocate
@@ -353,6 +370,7 @@ flocate ngnix @conf
 flocate etc ngnix conf
 flocate "my file" \-n 50
 flocate @conf \-d /etc \-g listen
+flocate \-\-user report
 flocate \-\-system ngnix @conf
 flocate \-0 ngnix | xargs \-0 ls \-l
 cd "$(flocate \-i \-t dir)"

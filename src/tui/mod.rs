@@ -25,17 +25,12 @@ use ratatui::{Frame, Terminal};
 use crate::classify::TypeFlags;
 use crate::config::EditorConfig;
 use crate::editor::open_in_cli_editor;
-use crate::index::format::IndexFile;
-use crate::output::{exists_lstat, sanitize_for_terminal};
-use crate::search::content::{
-    ContentMatch, DEFAULT_MAX_GREP_FILE_SIZE, search_content_cancellable,
-};
+use crate::output::sanitize_for_terminal;
+use crate::search::content::{ContentMatch, DEFAULT_MAX_GREP_FILE_SIZE};
 use crate::search::matcher::{MatchMode, highlight_positions};
 use crate::search::query::Query;
-use crate::search::ranker::{
-    SearchContext, SearchHit, search_index_cancellable, search_visible_cancellable,
-};
-use crate::security::VisibilityChecker;
+use crate::search::ranker::{SearchContext, SearchHit};
+use crate::search::set::{HitVerifier, IndexSet};
 use crate::tui::preview::{PreviewData, build_preview_at_line};
 
 const TUI_TOP_K: usize = 500;
@@ -69,7 +64,6 @@ pub struct TuiOptions {
     pub base_excludes: Vec<Vec<u8>>,
     pub base_dir: Option<Vec<u8>>,
     pub no_check: bool,
-    pub enforce_visibility: bool,
     pub editor: EditorConfig,
 }
 
@@ -113,7 +107,7 @@ pub struct TuiState {
     pub list_state: ListState,
     pub searching: bool,
     pub current_gen: u64,
-    pub preview_key: Option<(u32, Option<usize>)>,
+    pub preview_key: Option<(u8, u32, Option<usize>)>,
     pub preview: PreviewData,
     pub status_notice: Option<String>,
 }
@@ -399,13 +393,13 @@ impl TuiState {
         }
         let new_key = self
             .selected_hit()
-            .map(|h| (h.hit.entry_idx, h.content.as_ref().map(|c| c.line_no)));
+            .map(|h| (h.hit.source, h.hit.entry_idx, h.content.as_ref().map(|c| c.line_no)));
         if new_key != self.preview_key {
             self.preview_key = None;
         }
     }
 
-    fn refresh_preview_if_needed(&mut self, index: &IndexFile) {
+    fn refresh_preview_if_needed(&mut self, set: &IndexSet) {
         if !self.show_preview || self.is_landing_mode() {
             return;
         }
@@ -414,19 +408,17 @@ impl TuiState {
             self.preview = PreviewData::default();
             return;
         };
-        let entry_idx = selected.hit.entry_idx;
+        let hit = selected.hit;
         let focus_line = selected.content.as_ref().map(|c| c.line_no);
-        let key = (entry_idx, focus_line);
+        let key = (hit.source, hit.entry_idx, focus_line);
         if self.preview_key == Some(key) {
             return;
         }
-        if let Some(entry) = index.entries().get(entry_idx as usize) {
-            let mut path_buf = Vec::with_capacity(256);
-            if index.full_path_into(entry, &mut path_buf).is_some() {
-                self.preview =
-                    build_preview_at_line(&path_buf, TypeFlags(entry.type_flags), focus_line);
-                self.preview_key = Some(key);
-            }
+        let mut path_buf = Vec::with_capacity(256);
+        if let Some((_, entry)) = set.resolve(&hit, &mut path_buf) {
+            self.preview =
+                build_preview_at_line(&path_buf, TypeFlags(entry.type_flags), focus_line);
+            self.preview_key = Some(key);
         }
     }
 }
@@ -486,16 +478,15 @@ impl Drop for TtyTerminal {
 
 /// Launch interactive TUI rendered strictly on `/dev/tty`.
 /// Returns `Ok(Some(raw_path_bytes))` on Enter, `Ok(None)` on Esc/Ctrl+C.
-pub fn run_tui(index: Arc<IndexFile>, opts: TuiOptions) -> Result<Option<Vec<u8>>, String> {
+pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, String> {
     let mut tty = TtyTerminal::open()?;
     let mut state = TuiState::new(&opts);
 
     let (job_tx, job_rx) = mpsc::channel::<SearchJob>();
     let (reply_tx, reply_rx) = mpsc::channel::<SearchReply>();
 
-    let worker_index = Arc::clone(&index);
+    let worker_set = Arc::clone(&set);
     let no_check = opts.no_check;
-    let enforce_visibility = opts.enforce_visibility;
     let ctx = SearchContext::current();
 
     thread::spawn(move || {
@@ -511,36 +502,23 @@ pub fn run_tui(index: Arc<IndexFile>, opts: TuiOptions) -> Result<Option<Vec<u8>
             let t0 = Instant::now();
 
             if job.query.content_query.is_some() {
-                let Some((content_hits, stats)) = search_content_cancellable(
-                    &worker_index,
+                let Some((content_hits, stats)) = worker_set.search_content(
                     &job.query,
                     &ctx,
                     Some(&job.cancel),
                     Some(TUI_MAX_VERIFIED),
                     DEFAULT_MAX_GREP_FILE_SIZE,
-                    enforce_visibility,
                 ) else {
                     continue;
                 };
                 if job.cancel.load(Ordering::Relaxed) {
                     continue;
                 }
-                let mut vis = VisibilityChecker::default();
-                let entries = worker_index.entries();
+                let mut verifier = HitVerifier::new(&worker_set, true);
                 let mut path_buf = Vec::with_capacity(256);
                 let display_hits: Vec<DisplayHit> = content_hits
                     .into_iter()
-                    .filter(|ch| {
-                        if !enforce_visibility {
-                            return true;
-                        }
-                        entries
-                            .get(ch.hit.entry_idx as usize)
-                            .is_some_and(|e| {
-                                worker_index.full_path_into(e, &mut path_buf).is_some()
-                                    && vis.is_visible(&worker_index, e, &path_buf)
-                            })
-                    })
+                    .filter(|ch| verifier.verify(&ch.hit, &mut path_buf).is_some())
                     .map(|ch| DisplayHit {
                         hit: ch.hit,
                         content: Some(ch.content),
@@ -558,50 +536,21 @@ pub fn run_tui(index: Arc<IndexFile>, opts: TuiOptions) -> Result<Option<Vec<u8>
                 continue;
             }
 
-            let search = if enforce_visibility {
-                search_visible_cancellable
-            } else {
-                search_index_cancellable
-            };
-            let Some((raw_hits, stats)) = search(
-                &worker_index,
-                &job.query,
-                &ctx,
-                Some(&job.cancel),
-                Some(TUI_TOP_K),
-            ) else {
+            let Some((raw_hits, total_matches)) =
+                worker_set.search(&job.query, &ctx, Some(&job.cancel), Some(TUI_TOP_K))
+            else {
                 continue;
             };
 
             let mut verified = Vec::with_capacity(raw_hits.len().min(TUI_MAX_VERIFIED));
-            if no_check && !enforce_visibility {
-                verified.extend(raw_hits.into_iter().take(TUI_MAX_VERIFIED).map(|hit| DisplayHit {
-                    hit,
-                    content: None,
-                }));
-            } else {
-                let entries = worker_index.entries();
-                let mut path_buf = Vec::with_capacity(256);
-                let mut vis = VisibilityChecker::default();
-                for hit in raw_hits {
-                    if job.cancel.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    if let Some(entry) = entries.get(hit.entry_idx as usize) {
-                        if worker_index.full_path_into(entry, &mut path_buf).is_some() {
-                            let ok = if enforce_visibility {
-                                vis.is_visible(&worker_index, entry, &path_buf)
-                            } else {
-                                exists_lstat(&path_buf)
-                            };
-                            if ok {
-                                verified.push(DisplayHit { hit, content: None });
-                                if verified.len() >= TUI_MAX_VERIFIED {
-                                    break;
-                                }
-                            }
-                        }
-                    }
+            let mut verifier = HitVerifier::new(&worker_set, no_check);
+            let mut path_buf = Vec::with_capacity(256);
+            for hit in raw_hits {
+                if job.cancel.load(Ordering::Relaxed) || verified.len() >= TUI_MAX_VERIFIED {
+                    break;
+                }
+                if verifier.verify(&hit, &mut path_buf).is_some() {
+                    verified.push(DisplayHit { hit, content: None });
                 }
             }
 
@@ -613,7 +562,7 @@ pub fn run_tui(index: Arc<IndexFile>, opts: TuiOptions) -> Result<Option<Vec<u8>
             let _ = reply_tx.send(SearchReply {
                 gen_id: job.gen_id,
                 hits: verified,
-                total_matches: stats.total_matches,
+                total_matches,
                 files_scanned: None,
                 elapsed_ms,
                 query: job.query,
@@ -635,11 +584,11 @@ pub fn run_tui(index: Arc<IndexFile>, opts: TuiOptions) -> Result<Option<Vec<u8>
             got_reply = true;
         }
         if !state.is_landing_mode() && (got_reply || state.preview_key.is_none()) {
-            state.refresh_preview_if_needed(&index);
+            state.refresh_preview_if_needed(&set);
         }
 
         tty.terminal
-            .draw(|frame| draw_ui(frame, &mut state, &index))
+            .draw(|frame| draw_ui(frame, &mut state, &set))
             .map_err(|e| format!("TUI render error: {e}"))?;
 
         if event::poll(Duration::from_millis(16)).map_err(|e| format!("Event poll error: {e}"))? {
@@ -653,31 +602,24 @@ pub fn run_tui(index: Arc<IndexFile>, opts: TuiOptions) -> Result<Option<Vec<u8>
                     KeyOutcome::OpenEditor => {
                         if !state.is_landing_mode() {
                             if let Some(selected) = state.selected_hit().cloned() {
-                                if let Some(entry) =
-                                    index.entries().get(selected.hit.entry_idx as usize)
-                                {
+                                let mut path_buf = Vec::with_capacity(256);
+                                if let Some((_, entry)) = set.resolve(&selected.hit, &mut path_buf) {
                                     if TypeFlags(entry.type_flags).contains(TypeFlags::DIR) {
                                         state.status_notice =
                                             Some("Cannot open a directory in the editor.".into());
                                     } else {
-                                        let mut path_buf = Vec::with_capacity(256);
-                                        if index.full_path_into(entry, &mut path_buf).is_some() {
-                                            let fs_path = Path::new(OsStr::from_bytes(&path_buf));
-                                            let focus_line =
-                                                selected.content.as_ref().map(|c| c.line_no);
-                                            tty.suspend();
-                                            let edit_res = open_in_cli_editor(
-                                                &opts.editor,
-                                                fs_path,
-                                                focus_line,
-                                            );
-                                            tty.resume()?;
-                                            if let Err(err) = edit_res {
-                                                state.status_notice = Some(err);
-                                            }
-                                            state.preview_key = None;
-                                            state.refresh_preview_if_needed(&index);
+                                        let fs_path = Path::new(OsStr::from_bytes(&path_buf));
+                                        let focus_line =
+                                            selected.content.as_ref().map(|c| c.line_no);
+                                        tty.suspend();
+                                        let edit_res =
+                                            open_in_cli_editor(&opts.editor, fs_path, focus_line);
+                                        tty.resume()?;
+                                        if let Err(err) = edit_res {
+                                            state.status_notice = Some(err);
                                         }
+                                        state.preview_key = None;
+                                        state.refresh_preview_if_needed(&set);
                                     }
                                 }
                             }
@@ -691,12 +633,9 @@ pub fn run_tui(index: Arc<IndexFile>, opts: TuiOptions) -> Result<Option<Vec<u8>
                             continue;
                         }
                         if let Some(selected) = state.selected_hit() {
-                            if let Some(entry) = index.entries().get(selected.hit.entry_idx as usize)
-                            {
-                                let mut path_buf = Vec::with_capacity(256);
-                                if index.full_path_into(entry, &mut path_buf).is_some() {
-                                    selected_output = Some(path_buf);
-                                }
+                            let mut path_buf = Vec::with_capacity(256);
+                            if set.resolve(&selected.hit, &mut path_buf).is_some() {
+                                selected_output = Some(path_buf);
                             }
                             break;
                         }
@@ -724,7 +663,7 @@ pub fn run_tui(index: Arc<IndexFile>, opts: TuiOptions) -> Result<Option<Vec<u8>
                         }
                     }
                     KeyOutcome::Navigation => {
-                        state.refresh_preview_if_needed(&index);
+                        state.refresh_preview_if_needed(&set);
                     }
                     KeyOutcome::None => {}
                 }
@@ -950,9 +889,9 @@ fn handle_key(state: &mut TuiState, key: KeyEvent) -> KeyOutcome {
     }
 }
 
-fn draw_ui(frame: &mut Frame, state: &mut TuiState, index: &IndexFile) {
+fn draw_ui(frame: &mut Frame, state: &mut TuiState, set: &IndexSet) {
     if state.is_landing_mode() {
-        draw_landing(frame, state, index.header().entry_count);
+        draw_landing(frame, state, set);
         return;
     }
 
@@ -968,7 +907,7 @@ fn draw_ui(frame: &mut Frame, state: &mut TuiState, index: &IndexFile) {
         ])
         .split(area);
 
-    draw_search_bar(frame, vertical[0], state, index.header().entry_count);
+    draw_search_bar(frame, vertical[0], state, set.counts().entries);
     draw_type_pills(frame, vertical[1], state);
     draw_mode_pills(frame, vertical[2], state);
 
@@ -982,17 +921,17 @@ fn draw_ui(frame: &mut Frame, state: &mut TuiState, index: &IndexFile) {
             .direction(split_dir)
             .constraints([Constraint::Percentage(58), Constraint::Percentage(42)])
             .split(vertical[3]);
-        draw_results(frame, chunks[0], state, index);
+        draw_results(frame, chunks[0], state, set);
         draw_preview(frame, chunks[1], state);
     } else {
-        draw_results(frame, vertical[3], state, index);
+        draw_results(frame, vertical[3], state, set);
     }
 
     draw_footer(frame, vertical[4], state);
 }
 
 /// Google-inspired clean centered landing view shown when the search bar starts empty.
-fn draw_landing(frame: &mut Frame, state: &TuiState, total_indexed: u64) {
+fn draw_landing(frame: &mut Frame, state: &TuiState, set: &IndexSet) {
     let area = frame.area();
     let use_big_logo = area.height >= 17 && area.width >= 54;
     let logo_height = if use_big_logo { 5 } else { 1 };
@@ -1119,10 +1058,18 @@ fn draw_landing(frame: &mut Frame, state: &TuiState, total_indexed: u64) {
     frame.render_widget(Paragraph::new(tips).alignment(Alignment::Center), rows[7]);
 
     // 6. Index count + submit hint
-    let indexed_str = format!(
-        "Enter to search  •  {} files indexed  •  Esc to quit",
-        format_with_commas(total_indexed)
+    let scope = format!(
+        "{} files in {}",
+        format_with_commas(set.counts().entries),
+        set.scope_label()
     );
+    let mut indexed_str = format!(
+        "Enter to search  •  {scope}, updated {}  •  Esc to quit",
+        set.updated_label()
+    );
+    if indexed_str.chars().count() > area.width as usize {
+        indexed_str = format!("Enter to search  •  {scope}  •  Esc to quit");
+    }
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
             indexed_str,
@@ -1398,9 +1345,7 @@ fn draw_mode_pills(frame: &mut Frame, area: Rect, state: &TuiState) {
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, index: &IndexFile) {
-    let entries = index.entries();
-    let dirs = index.dirs();
+fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, set: &IndexSet) {
     let selected_idx = state.list_state.selected();
 
     let items: Vec<ListItem> = state
@@ -1409,12 +1354,13 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, index: &Ind
         .enumerate()
         .map(|(row_idx, disp)| {
             let is_selected = selected_idx == Some(row_idx);
-            let Some(entry) = entries.get(disp.hit.entry_idx as usize) else {
+            let Some((index, entry)) = set.entry(disp.hit.source, disp.hit.entry_idx) else {
                 return ListItem::new(Line::raw(""));
             };
             let dir_path = index.dir_path(entry.dir_id).unwrap_or(b"");
             let name = index.entry_name(entry).unwrap_or(b"");
-            let noise = dirs
+            let noise = index
+                .dirs()
                 .get(entry.dir_id as usize)
                 .map(|d| d.noise_level)
                 .unwrap_or(0);
@@ -1732,7 +1678,6 @@ mod tests {
             base_excludes: vec![],
             base_dir: None,
             no_check: true,
-            enforce_visibility: false,
             editor: EditorConfig::default(),
         };
         let mut st = TuiState::new(&opts);
@@ -1761,7 +1706,6 @@ mod tests {
             base_excludes: vec![b"bak".to_vec()],
             base_dir: Some(b"/etc".to_vec()),
             no_check: true,
-            enforce_visibility: false,
             editor: EditorConfig::default(),
         };
         let mut st = TuiState::new(&opts);
@@ -1812,7 +1756,6 @@ mod tests {
             base_excludes: vec![],
             base_dir: None,
             no_check: true,
-            enforce_visibility: false,
             editor: EditorConfig::default(),
         };
         let mut st = TuiState::new(&opts);
@@ -1821,6 +1764,7 @@ mod tests {
                 entry_idx,
                 score,
                 kind,
+                source: 0,
             },
             content: None,
         };

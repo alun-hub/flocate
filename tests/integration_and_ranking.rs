@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::Write;
@@ -11,6 +12,7 @@ use flocate::config::RuntimeConfig;
 use flocate::index::format::{IndexBuilder, IndexFile, NO_CHILD_DIR, NO_PARENT};
 use flocate::index::walker::build_full_index;
 use flocate::output::{OutputOptions, write_hits};
+use flocate::search::set::IndexSet;
 use flocate::search::query::Query;
 use flocate::search::ranker::{SearchContext, search_index};
 
@@ -290,10 +292,11 @@ fn end_to_end_fs_index_permissions_non_utf8_symlinks_and_lazy_lstat() {
     let (hits, _) = search_index(&idx, &q, &ctx);
     assert!(hits.len() >= 2);
 
+    let set = IndexSet::own(Arc::new(idx));
     let mut out_checked = Vec::new();
     let n_checked = write_hits(
         &mut out_checked,
-        &idx,
+        &set,
         &hits,
         &q,
         OutputOptions {
@@ -301,7 +304,6 @@ fn end_to_end_fs_index_permissions_non_utf8_symlinks_and_lazy_lstat() {
             plain: true,
             print0: false,
             no_check: false,
-            enforce_visibility: false,
             limit: Some(10),
         },
     )
@@ -316,7 +318,7 @@ fn end_to_end_fs_index_permissions_non_utf8_symlinks_and_lazy_lstat() {
     let mut out_nul = Vec::new();
     let n_nul = write_hits(
         &mut out_nul,
-        &idx,
+        &set,
         &hits,
         &q,
         OutputOptions {
@@ -324,7 +326,6 @@ fn end_to_end_fs_index_permissions_non_utf8_symlinks_and_lazy_lstat() {
             plain: true,
             print0: true,
             no_check: true,
-            enforce_visibility: false,
             limit: None,
         },
     )

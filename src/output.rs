@@ -2,12 +2,12 @@ use std::ffi::CString;
 use std::io::{self, BufWriter, Write};
 
 use crate::classify::TypeFlags;
-use crate::index::format::{EntryRecord, IndexFile};
+use crate::index::format::EntryRecord;
 use crate::search::content::ContentSearchHit;
 use crate::search::matcher::highlight_positions;
 use crate::search::query::Query;
 use crate::search::ranker::SearchHit;
-use crate::security::VisibilityChecker;
+use crate::search::set::{HitVerifier, IndexSet};
 
 #[derive(Clone, Copy, Debug)]
 pub struct OutputOptions {
@@ -15,7 +15,6 @@ pub struct OutputOptions {
     pub plain: bool,
     pub print0: bool,
     pub no_check: bool,
-    pub enforce_visibility: bool,
     pub limit: Option<usize>,
 }
 
@@ -23,18 +22,15 @@ pub struct OutputOptions {
 /// Handles `BrokenPipe` cleanly without error and returns the number of emitted hits.
 pub fn write_hits<W: Write>(
     writer: W,
-    index: &IndexFile,
+    set: &IndexSet,
     hits: &[SearchHit],
     query: &Query,
     opts: OutputOptions,
 ) -> io::Result<usize> {
     let mut out = BufWriter::with_capacity(16 * 1024, writer);
-    let entries = index.entries();
-    let dirs = index.dirs();
-
     let use_color = opts.is_tty && !opts.plain && !opts.print0;
     let mut full_path = Vec::with_capacity(256);
-    let mut vis = VisibilityChecker::default();
+    let mut verifier = HitVerifier::new(set, opts.no_check);
     let mut emitted = 0usize;
 
     for hit in hits {
@@ -43,24 +39,15 @@ pub fn write_hits<W: Write>(
                 break;
             }
         }
-        let Some(entry) = entries.get(hit.entry_idx as usize) else {
+        let Some((index, entry)) = verifier.verify(hit, &mut full_path) else {
             continue;
         };
-        if index.full_path_into(entry, &mut full_path).is_none() {
-            continue;
-        }
-        if opts.enforce_visibility {
-            if !vis.is_visible(index, entry, &full_path) {
-                continue;
-            }
-        } else if !opts.no_check && !exists_lstat(&full_path) {
-            continue;
-        }
 
         let res = if use_color {
             let dir_path = index.dir_path(entry.dir_id).unwrap_or(b"");
             let name = index.entry_name(entry).unwrap_or(b"");
-            let noise = dirs
+            let noise = index
+                .dirs()
                 .get(entry.dir_id as usize)
                 .map(|d| d.noise_level)
                 .unwrap_or(0);
@@ -87,18 +74,16 @@ pub fn write_hits<W: Write>(
 /// when piped or with `--plain`/`-0`, writes raw path bytes so scripts (`xargs`) keep working.
 pub fn write_content_hits<W: Write>(
     writer: W,
-    index: &IndexFile,
+    set: &IndexSet,
     hits: &[ContentSearchHit],
     query: &Query,
     opts: OutputOptions,
 ) -> io::Result<usize> {
     let mut out = BufWriter::with_capacity(16 * 1024, writer);
-    let entries = index.entries();
-    let dirs = index.dirs();
-
     let use_color = opts.is_tty && !opts.plain && !opts.print0;
     let mut full_path = Vec::with_capacity(256);
-    let mut vis = VisibilityChecker::default();
+    // The file was just read, so only the visibility of shared entries needs checking.
+    let mut verifier = HitVerifier::new(set, true);
     let mut emitted = 0usize;
 
     for ch in hits {
@@ -107,20 +92,15 @@ pub fn write_content_hits<W: Write>(
                 break;
             }
         }
-        let Some(entry) = entries.get(ch.hit.entry_idx as usize) else {
+        let Some((index, entry)) = verifier.verify(&ch.hit, &mut full_path) else {
             continue;
         };
-        if index.full_path_into(entry, &mut full_path).is_none() {
-            continue;
-        }
-        if opts.enforce_visibility && !vis.is_visible(index, entry, &full_path) {
-            continue;
-        }
 
         let res = if use_color {
             let dir_path = index.dir_path(entry.dir_id).unwrap_or(b"");
             let name = index.entry_name(entry).unwrap_or(b"");
-            let noise = dirs
+            let noise = index
+                .dirs()
                 .get(entry.dir_id as usize)
                 .map(|d| d.noise_level)
                 .unwrap_or(0);
