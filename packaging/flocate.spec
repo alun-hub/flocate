@@ -1,5 +1,5 @@
 Name:           flocate
-Version:        0.51
+Version:        0.60
 Release:        1%{?dist}
 Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
 
@@ -91,6 +91,11 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %{_userunitdir}/flocate-web.service
 
 %changelog
+* Fri Dec 18 2026 alun <alun@localhost> - 0.60-1
+- Release 0.60: Search the personal and the shared system index together by default
+- Add --user to search only the personal index
+- Show which indexes are searched and when they were updated in the TUI and Web UI
+
 * Fri Dec 18 2026 alun <alun@localhost> - 0.51-1
 - Release 0.51: Create the flocate group and install the binary setgid flocate, so all users can
   search a root-built index with --system (only entries in directories they can list)
