@@ -15,19 +15,25 @@ Releases via `gh`.
 
 ## Versioning Convention (Mandatory)
 
-`flocate` uses **one segment after the dot** for release versions (`0.5`, `0.6`,
-`0.7`, …) so GitHub Releases sort chronologically. Because Cargo requires
+`flocate` uses **one segment after the dot**, always with two digits from `0.51` on:
+
+- **Minor release** (fixes, small features): add 1, e.g. `0.51` → `0.52` → `0.53`.
+- **Major step** (large changes; ask the user if unsure): next multiple of ten, e.g. `0.53` → `0.60`.
+
+Never write `0.6` for `0.60`: the part after the dot is compared as an integer by RPM, SemVer and
+GitHub, so `0.6` sorts *before* `0.51` and `dnf` would treat it as a downgrade. `release.sh`
+rejects versions that are not two-digit or not newer than the latest tag. Because Cargo requires
 3-part SemVer, `Cargo.toml` appends `.0`.
 
 All five locations **must** match before building:
 
-| File | Field | Example for `0.6` |
+| File | Field | Example for `0.51` |
 |---|---|---|
-| `packaging/flocate.spec` | `Version:` | `0.6` |
-| `src/config.rs` | `pub const APP_VERSION` | `"0.6"` |
-| `doc/flocate.1` | `.TH FLOCATE 1 ...` | `"flocate 0.6"` |
-| `Cargo.toml` | `version =` | `"0.6.0"` |
-| Git tag & GitHub Release | tag name | `v0.6` |
+| `packaging/flocate.spec` | `Version:` | `0.51` |
+| `src/config.rs` | `pub const APP_VERSION` | `"0.51"` |
+| `doc/flocate.1` | `.TH FLOCATE 1 ...` | `"flocate 0.51"` |
+| `Cargo.toml` | `version =` | `"0.51.0"` |
+| Git tag & GitHub Release | tag name | `v0.51` |
 
 ## Prerequisites
 

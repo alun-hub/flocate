@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach static Linux tarball to (v0.6 or later)"
+        description: "Release tag to build and attach static Linux tarball to (v0.51 or later)"
         required: true
         type: string
 

@@ -50,8 +50,17 @@ done
 SPEC_FILE="packaging/flocate.spec"
 VERSION="$(awk '/^Version:/ {print $2; exit}' "$SPEC_FILE")"
 
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
-  echo "ERROR: Spec Version '$VERSION' must use single-segment minor format (e.g. 0.5, 0.6)." >&2
+# 0.5 predates the two-digit scheme and may still be republished.
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]{2}$ && "$VERSION" != "0.5" ]]; then
+  echo "ERROR: Spec Version '$VERSION' must have exactly two digits after the dot (e.g. 0.51, 0.60)." >&2
+  exit 2
+fi
+
+# The minor part is compared as an integer by RPM, SemVer and GitHub, so 0.6 is older than 0.51.
+# An existing tag for this version is fine: --publish may be rerun.
+LATEST_TAG="$(git tag -l 'v[0-9]*' | sort -V | tail -n1)"
+if [[ -n "$LATEST_TAG" && "$(printf '%s\n' "$LATEST_TAG" "v$VERSION" | sort -V | tail -n1)" != "v$VERSION" ]]; then
+  echo "ERROR: Version $VERSION is older than the latest tag $LATEST_TAG." >&2
   exit 2
 fi
 
