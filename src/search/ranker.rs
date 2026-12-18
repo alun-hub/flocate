@@ -6,6 +6,7 @@ use rayon::prelude::*;
 use crate::classify::TypeFlags;
 use crate::index::format::{EntryRecord, IndexFile, NO_PARENT};
 use crate::search::matcher::{MatchKind, match_term_with_mode, passes_prefilter_mode};
+use crate::security::VisibilityChecker;
 use crate::search::query::Query;
 
 /// Ranked search hit referencing an entry inside an `IndexFile`.
@@ -49,6 +50,31 @@ pub struct SearchStats {
     pub total_entries: usize,
     pub prefilter_passed: usize,
     pub total_matches: usize,
+}
+
+/// Like [`search_index_cancellable`], but drops entries in directories the current user cannot list
+/// BEFORE counting and applying `top_k`. Otherwise `total_matches` would reveal whether hidden
+/// files exist, and hidden hits could crowd visible ones out of the result.
+pub fn search_visible_cancellable(
+    index: &IndexFile,
+    query: &Query,
+    ctx: &SearchContext,
+    cancel: Option<&AtomicBool>,
+    top_k: Option<usize>,
+) -> Option<(Vec<SearchHit>, SearchStats)> {
+    let (mut hits, mut stats) = search_index_cancellable(index, query, ctx, cancel, None)?;
+    let entries = index.entries();
+    let mut vis = VisibilityChecker::default();
+    hits.retain(|hit| {
+        entries
+            .get(hit.entry_idx as usize)
+            .is_some_and(|e| vis.is_parent_visible(index, e))
+    });
+    stats.total_matches = hits.len();
+    if let Some(k) = top_k {
+        hits.truncate(k);
+    }
+    Some((hits, stats))
 }
 
 /// Execute a parallel search against `index` and return ranked hits sorted best-first.

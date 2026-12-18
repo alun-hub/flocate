@@ -32,7 +32,9 @@ use crate::search::content::{
 };
 use crate::search::matcher::{MatchMode, highlight_positions};
 use crate::search::query::Query;
-use crate::search::ranker::{SearchContext, SearchHit, search_index_cancellable};
+use crate::search::ranker::{
+    SearchContext, SearchHit, search_index_cancellable, search_visible_cancellable,
+};
 use crate::security::VisibilityChecker;
 use crate::tui::preview::{PreviewData, build_preview_at_line};
 
@@ -556,7 +558,12 @@ pub fn run_tui(index: Arc<IndexFile>, opts: TuiOptions) -> Result<Option<Vec<u8>
                 continue;
             }
 
-            let Some((raw_hits, stats)) = search_index_cancellable(
+            let search = if enforce_visibility {
+                search_visible_cancellable
+            } else {
+                search_index_cancellable
+            };
+            let Some((raw_hits, stats)) = search(
                 &worker_index,
                 &job.query,
                 &ctx,

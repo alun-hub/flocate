@@ -196,6 +196,13 @@ impl VisibilityChecker {
         exists_lstat(full_path)
     }
 
+    /// Returns true if the user may list the directory containing `entry`. Cheaper than
+    /// [`Self::is_visible`] since results are cached per directory, but does not check that the
+    /// entry still exists.
+    pub fn is_parent_visible(&mut self, index: &IndexFile, entry: &EntryRecord) -> bool {
+        self.is_dir_visible(index, entry.dir_id, 0)
+    }
+
     fn is_dir_visible(&mut self, index: &IndexFile, dir_id: u32, depth: usize) -> bool {
         if let Some(&cached) = self.dir_cache.get(&dir_id) {
             return cached;

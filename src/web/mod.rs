@@ -21,7 +21,9 @@ use crate::output::{exists_lstat, format_bytes, format_timestamp_local, sanitize
 use crate::search::content::{DEFAULT_MAX_GREP_FILE_SIZE, search_content_cancellable};
 use crate::search::matcher::{MatchMode, highlight_positions};
 use crate::search::query::Query;
-use crate::search::ranker::{SearchContext, search_index_cancellable};
+use crate::search::ranker::{
+    SearchContext, search_index_cancellable, search_visible_cancellable,
+};
 use crate::security::VisibilityChecker;
 use crate::tui::preview::build_preview_at_line;
 
@@ -778,9 +780,13 @@ fn handle_api_search(state: &WebState, params: &HashMap<String, String>) -> Stri
         }
         (stats.total_matches, Some(stats.files_read), true)
     } else {
+        let search = if enforce_vis {
+            search_visible_cancellable
+        } else {
+            search_index_cancellable
+        };
         let (raw_hits, stats) =
-            search_index_cancellable(&idx, &query, &ctx, None, Some(WEB_TOP_K))
-                .unwrap_or_default();
+            search(&idx, &query, &ctx, None, Some(WEB_TOP_K)).unwrap_or_default();
 
         for hit in raw_hits {
             let Some(entry) = entries.get(hit.entry_idx as usize) else {
@@ -1212,6 +1218,54 @@ mod tests {
         let mut h_hdr = HashMap::new();
         h_hdr.insert("x-flocate-token".into(), "s3cr3t-token".into());
         assert!(st.is_authenticated(&mk_req(h_hdr)));
+    }
+
+    #[test]
+    fn hidden_files_do_not_affect_match_count_or_crowd_out_visible_hits() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::security::is_running_as_root() {
+            return; // root bypasses directory permissions
+        }
+        let base = std::env::temp_dir().join(format!("flocate-count-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (open, hidden) = (base.join("root/open"), base.join("root/hidden"));
+        fs::create_dir_all(&open).unwrap();
+        fs::create_dir_all(&hidden).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
+        // The visible file ranks below more than WEB_TOP_K exact hidden matches.
+        fs::write(open.join("my-long-zebra-notes-archive.txt"), "").unwrap();
+        for i in 0..=WEB_TOP_K {
+            let dir = hidden.join(i.to_string());
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("zebra"), "").unwrap();
+        }
+        let cfg = RuntimeConfig::resolve(
+            Some(base.join("index.floc")),
+            vec![base.join("root")],
+            Some(2),
+        );
+        update_index(&cfg, true).unwrap();
+        fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let st = WebState::new(
+            cfg,
+            WebServerOptions {
+                bind: "127.0.0.1".into(),
+                port: 7878,
+                open_browser: false,
+                no_check: true,
+                enforce_visibility: true,
+                is_system: true,
+            },
+            None,
+            "test-token".into(),
+        );
+        let res = handle_api_search(&st, &parse_query_params("q=zebra"));
+        fs::set_permissions(&hidden, fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = fs::remove_dir_all(&base);
+
+        assert!(res.contains("\"total_matches\":1,"), "res: {res}");
+        assert!(res.contains("my-long-zebra-notes-archive.txt"), "res: {res}");
     }
 
     #[test]
