@@ -4,7 +4,7 @@ Release:        1%{?dist}
 Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
 
 License:        MIT
-URL:            https://github.com/alun/flocate
+URL:            https://github.com/alun-hub/flocate
 Source0:        %{name}-%{version}.tar.gz
 
 BuildRequires:  cargo

@@ -1,3 +1,4 @@
 /target/
+/dist/
 .claude/settings.local.json
 .gemini_security/
