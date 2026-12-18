@@ -180,7 +180,7 @@ fn main() -> ExitCode {
             None
         };
 
-    // Enforce PLAN.md rule: `--root` requires `--db` so the default index is never overwritten by mistake.
+    // `--root` requires `--db` so the default index is never overwritten by mistake.
     if !cli.roots.is_empty() && cli.db.is_none() {
         eprintln!(
             "flocate: --root requires --db so the default index is never overwritten accidentally."

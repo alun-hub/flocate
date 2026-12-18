@@ -6,7 +6,7 @@ use flocate::search::query::Query;
 use flocate::search::ranker::{SearchContext, search_index};
 
 /// Synthetic benchmark measuring index size, prefilter rejection rate, and search latency
-/// at 500k, 1M, and 2M entries (per PLAN.md Release 0.1 requirements).
+/// at 500k, 1M, and 2M entries.
 fn main() {
     for &target_entries in &[500_000usize, 1_000_000usize, 2_000_000usize] {
         run_scale(target_entries);

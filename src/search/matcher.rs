@@ -115,7 +115,7 @@ pub struct MatchScore {
 
 /// Fast, zero-allocation, zero-false-negative prefilter for ASCII terms and candidates.
 ///
-/// Non-ASCII inputs bypass the bitmask prefilter as required by PLAN.md.
+/// Non-ASCII inputs bypass the bitmask prefilter.
 #[inline]
 pub fn passes_prefilter(term: &QueryTerm, candidate: &[u8]) -> bool {
     passes_prefilter_mode(term, candidate, MatchMode::Typo)
@@ -496,7 +496,7 @@ fn score_subsequence_from(term: &QueryTerm, candidate: &[u8], start: usize) -> O
         ci = matched_idx + 1;
     }
 
-    // Reject overly spread-out subsequence matches (per PLAN.md).
+    // Reject overly spread-out subsequence matches.
     let is_acronym = boundary_hits == needle.len();
     let max_allowed_skips = if term.is_phrase {
         needle.len()

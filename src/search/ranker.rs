@@ -128,7 +128,7 @@ pub fn search_index_cancellable(
 
     // 3. Precompute per-term directory match scores (inherited by all descendant dirs!).
     //    Only needed when there are >= 2 positive terms (since for 1 term, the single term
-    //    MUST match the filename per PLAN.md).
+    //    MUST match the filename).
     let match_mode = query.match_mode;
     let dir_term_scores: Vec<Vec<i32>> = if query.terms.len() >= 2 {
         query
@@ -360,7 +360,7 @@ fn compute_final_score(
     let full_len = (dir_path_len + 1 + entry.name_len as usize).min(256) as i32;
     let length_penalty = full_len * 3;
 
-    // Modest freshness bonus (kept small per PLAN.md since incremental updates don't track content mtime).
+    // Modest freshness bonus (kept small since incremental updates don't track content mtime).
     let age_secs = now_ns.saturating_sub(entry.mtime_ns) / 1_000_000_000;
     let freshness_bonus = if age_secs < 0 {
         0
