@@ -1,4 +1,5 @@
-use std::io;
+use std::fs::OpenOptions;
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use clap_complete::{Shell, generate};
 
 use flocate::classify::TypeFlags;
 use flocate::config::{APP_VERSION, RuntimeConfig};
-use flocate::index::format::{DIR_FLAG_UNCERTAIN, IndexFile};
+use flocate::index::format::{DIR_FLAG_UNCERTAIN, IndexError, IndexFile};
 use flocate::index::walker::{UpdateReason, update_index};
 use flocate::output::{
     OutputOptions, format_bytes, format_timestamp_local, sanitize_for_terminal,
@@ -286,6 +287,31 @@ fn run_interactive(
         Some(i) => Arc::new(i),
         None => match IndexFile::open(&cfg.db_path) {
             Ok(i) => Arc::new(i),
+            Err(IndexError::NotFound(_)) => match prompt_initial_index_on_tty(cfg) {
+                Ok(true) => {
+                    if run_update(cfg, false) != ExitCode::SUCCESS {
+                        return ExitCode::from(2);
+                    }
+                    match IndexFile::open(&cfg.db_path) {
+                        Ok(i) => Arc::new(i),
+                        Err(e) => {
+                            eprintln!("flocate: {e}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                }
+                Ok(false) => {
+                    eprintln!("flocate: skipped initial indexing. Run `flocate --update` when ready.");
+                    return ExitCode::from(1);
+                }
+                Err(()) => {
+                    eprintln!(
+                        "flocate: No index found at {}. Run `flocate --update` first.",
+                        cfg.db_path.display()
+                    );
+                    return ExitCode::from(2);
+                }
+            },
             Err(e) => {
                 eprintln!("flocate: {e}");
                 return ExitCode::from(2);
@@ -347,6 +373,39 @@ fn run_interactive(
             ExitCode::from(2)
         }
     }
+}
+
+fn prompt_initial_index_on_tty(cfg: &RuntimeConfig) -> Result<bool, ()> {
+    let mut tty_out = OpenOptions::new().write(true).open("/dev/tty").map_err(|_| ())?;
+    let tty_in = OpenOptions::new().read(true).open("/dev/tty").map_err(|_| ())?;
+
+    let roots_display: Vec<String> = cfg
+        .roots
+        .iter()
+        .map(|r| r.display().to_string())
+        .collect();
+    let _ = writeln!(
+        tty_out,
+        "flocate: No index found at {}.",
+        cfg.db_path.display()
+    );
+    let _ = write!(
+        tty_out,
+        "Build initial index for {} now? [Y/n] ",
+        roots_display.join(", ")
+    );
+    let _ = tty_out.flush();
+
+    let mut reader = BufReader::new(tty_in);
+    let mut answer = String::new();
+    let n = reader.read_line(&mut answer).map_err(|_| ())?;
+    if n == 0 {
+        return Ok(false);
+    }
+    let trimmed = answer.trim();
+    Ok(trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("y")
+        || trimmed.eq_ignore_ascii_case("yes"))
 }
 
 fn run_update(cfg: &RuntimeConfig, force_full: bool) -> ExitCode {

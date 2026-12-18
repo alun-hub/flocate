@@ -7,6 +7,12 @@
   Combining the instant speed of <code>locate</code> with typo tolerance, file type classification, index-guided parallel content grep, an interactive terminal UI, and a local Web UI.
 </p>
 
+<p align="center">
+  <a href="https://github.com/alun-hub/flocate/actions/workflows/ci.yml"><img src="https://github.com/alun-hub/flocate/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/alun-hub/flocate/releases"><img src="https://img.shields.io/github/v/release/alun-hub/flocate" alt="GitHub Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+</p>
+
 ---
 
 ## Screenshots
@@ -56,6 +62,15 @@ Download the latest `.rpm` from [GitHub Releases](https://github.com/alun-hub/fl
 
 ```bash
 sudo dnf install ./flocate-*.x86_64.rpm
+```
+
+### Static Linux Binary (Any Distro)
+
+Download the `x86_64-unknown-linux-musl` tarball from [GitHub Releases](https://github.com/alun-hub/flocate/releases) (zero runtime library dependencies):
+
+```bash
+tar -xzf flocate-*-x86_64-unknown-linux-musl.tar.gz
+install -Dm755 flocate-*/flocate ~/.local/bin/flocate
 ```
 
 ### Build from Source
@@ -146,3 +161,9 @@ Changes to roots, `[exclude]`, `[noise]`, or `[types]` automatically update the 
 - **Shell completions**: run `flocate --completions bash|zsh|fish` or install from [contrib/completions/](contrib/completions/).
 - **Manual page**: [doc/flocate.1](doc/flocate.1).
 - **RPM packaging**: [packaging/flocate.spec](packaging/flocate.spec).
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

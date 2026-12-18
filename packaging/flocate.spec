@@ -63,6 +63,7 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %systemd_user_postun_with_restart flocate-update.timer flocate-web.service
 
 %files
+%license LICENSE
 %doc README.md contrib/flocate.example.toml doc/SHARED_INDEX.md
 %{_bindir}/flocate
 %{_mandir}/man1/flocate.1*

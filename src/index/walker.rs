@@ -622,45 +622,50 @@ fn stat_path(path: &[u8]) -> Option<StatMeta> {
 }
 
 fn stat_at_fd(dir_fd: libc::c_int, name: &CStr) -> Option<StatMeta> {
-    let mut stx: libc::statx = unsafe { std::mem::zeroed() };
-    let flags = libc::AT_SYMLINK_NOFOLLOW | libc::AT_STATX_DONT_SYNC;
-    let mask = libc::STATX_TYPE
-        | libc::STATX_MODE
-        | libc::STATX_INO
-        | libc::STATX_SIZE
-        | libc::STATX_MTIME
-        | libc::STATX_CTIME;
+    #[cfg(target_env = "gnu")]
+    {
+        let mut stx: libc::statx = unsafe { std::mem::zeroed() };
+        let flags = libc::AT_SYMLINK_NOFOLLOW | libc::AT_STATX_DONT_SYNC;
+        let mask = libc::STATX_TYPE
+            | libc::STATX_MODE
+            | libc::STATX_INO
+            | libc::STATX_SIZE
+            | libc::STATX_MTIME
+            | libc::STATX_CTIME;
 
-    let rc = unsafe { libc::statx(dir_fd, name.as_ptr(), flags, mask, &mut stx) };
-    if rc == 0 {
-        let dev_id = libc::makedev(stx.stx_dev_major, stx.stx_dev_minor) as u64;
-        return Some(StatMeta {
-            dev_id,
-            inode: stx.stx_ino,
-            mode: stx.stx_mode as u32,
-            size: stx.stx_size,
-            mtime_ns: timespec_to_ns(stx.stx_mtime.tv_sec, stx.stx_mtime.tv_nsec as i64),
-            ctime_ns: timespec_to_ns(stx.stx_ctime.tv_sec, stx.stx_ctime.tv_nsec as i64),
-        });
-    }
-
-    // Fallback to fstatat if statx is unavailable (e.g., restricted seccomp profile).
-    let err = std::io::Error::last_os_error();
-    if err.raw_os_error() == Some(libc::ENOSYS) || err.raw_os_error() == Some(libc::EPERM) {
-        let mut st: libc::stat = unsafe { std::mem::zeroed() };
-        let rc2 = unsafe {
-            libc::fstatat(dir_fd, name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW)
-        };
-        if rc2 == 0 {
+        let rc = unsafe { libc::statx(dir_fd, name.as_ptr(), flags, mask, &mut stx) };
+        if rc == 0 {
+            let dev_id = libc::makedev(stx.stx_dev_major, stx.stx_dev_minor) as u64;
             return Some(StatMeta {
-                dev_id: st.st_dev as u64,
-                inode: st.st_ino as u64,
-                mode: st.st_mode as u32,
-                size: st.st_size.max(0) as u64,
-                mtime_ns: timespec_to_ns(st.st_mtime, st.st_mtime_nsec),
-                ctime_ns: timespec_to_ns(st.st_ctime, st.st_ctime_nsec),
+                dev_id,
+                inode: stx.stx_ino,
+                mode: stx.stx_mode as u32,
+                size: stx.stx_size,
+                mtime_ns: timespec_to_ns(stx.stx_mtime.tv_sec, stx.stx_mtime.tv_nsec as i64),
+                ctime_ns: timespec_to_ns(stx.stx_ctime.tv_sec, stx.stx_ctime.tv_nsec as i64),
             });
         }
+
+        // Fall back to fstatat only if statx itself is unavailable (e.g., restricted seccomp profile).
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::ENOSYS) && err.raw_os_error() != Some(libc::EPERM) {
+            return None;
+        }
+    }
+
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    let rc2 = unsafe {
+        libc::fstatat(dir_fd, name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW)
+    };
+    if rc2 == 0 {
+        return Some(StatMeta {
+            dev_id: st.st_dev as u64,
+            inode: st.st_ino as u64,
+            mode: st.st_mode as u32,
+            size: st.st_size.max(0) as u64,
+            mtime_ns: timespec_to_ns(st.st_mtime as i64, st.st_mtime_nsec as i64),
+            ctime_ns: timespec_to_ns(st.st_ctime as i64, st.st_ctime_nsec as i64),
+        });
     }
 
     None

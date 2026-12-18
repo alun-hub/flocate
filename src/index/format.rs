@@ -453,8 +453,8 @@ impl IndexFile {
 
         // Verify pointer alignment of backing buffer for zero-copy slice casts.
         let base_ptr = data.as_ptr() as usize;
-        if (base_ptr + header.dir_table_offset as usize) % std::mem::align_of::<DirRecord>() != 0
-            || (base_ptr + header.entry_table_offset as usize) % std::mem::align_of::<EntryRecord>() != 0
+        if !(base_ptr + header.dir_table_offset as usize).is_multiple_of(std::mem::align_of::<DirRecord>())
+            || !(base_ptr + header.entry_table_offset as usize).is_multiple_of(std::mem::align_of::<EntryRecord>())
         {
             return Err(IndexError::Corrupt("tables are not 8-byte aligned".into()));
         }
@@ -562,7 +562,7 @@ fn validate_section(
     if offset < min_offset {
         return Err(IndexError::Corrupt(format!("section {name} overlaps header")));
     }
-    if require_align8 && (offset % 8) != 0 {
+    if require_align8 && !offset.is_multiple_of(8) {
         return Err(IndexError::Corrupt(format!("section {name} is not 8-byte aligned")));
     }
     let end = offset

@@ -1031,7 +1031,7 @@ fn draw_landing(frame: &mut Frame, state: &TuiState, total_indexed: u64) {
     );
 
     // 3. Centered rounded search bar
-    let box_width = area.width.saturating_sub(6).min(74).max(20).min(area.width);
+    let box_width = area.width.saturating_sub(6).clamp(20, 74).min(area.width);
     let left_pad = area.width.saturating_sub(box_width) / 2;
     let search_rect = Rect {
         x: area.x + left_pad,
@@ -1258,7 +1258,7 @@ fn format_with_commas(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -1656,9 +1656,7 @@ fn tui_badge_style(tf: TypeFlags, is_selected: bool) -> (&'static str, Color) {
         Color::LightYellow
     } else if tf.contains(TypeFlags::LIB) {
         Color::LightMagenta
-    } else if tf.contains(TypeFlags::SCRIPT) {
-        Color::LightGreen
-    } else if tf.contains(TypeFlags::BIN) {
+    } else if tf.contains(TypeFlags::SCRIPT) || tf.contains(TypeFlags::BIN) {
         Color::LightGreen
     } else if tf.contains(TypeFlags::LOG) {
         Color::LightRed

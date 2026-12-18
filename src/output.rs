@@ -177,7 +177,7 @@ fn write_colored_content_row<W: Write>(
 
     let marks = highlight_positions(name, terms);
     write_highlighted_sanitized(out, name, &marks, "")?;
-    write!(out, "\x1b[0;36m:{line_no}\x1b[0m  \x1b[90m{snippet}\x1b[0m\n")
+    writeln!(out, "\x1b[0;36m:{line_no}\x1b[0m  \x1b[90m{snippet}\x1b[0m")
 }
 
 fn write_raw_row<W: Write>(out: &mut W, path: &[u8], print0: bool) -> io::Result<()> {
@@ -358,6 +358,8 @@ pub fn exists_lstat(path: &[u8]) -> bool {
 
 /// Format Unix timestamp (seconds) as local time `yyyy-mm-dd HH:mm` (24h).
 pub fn format_timestamp_local(unix_secs: i64) -> String {
+    // `libc::time_t` is marked deprecated on musl only because its width is changing on 32-bit.
+    #[allow(deprecated)]
     let t = unix_secs as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     let res = unsafe { libc::localtime_r(&t, &mut tm) };

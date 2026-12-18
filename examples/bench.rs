@@ -138,7 +138,7 @@ fn build_synthetic_index(target_entries: usize) -> (IndexFile, usize) {
 
     let entries_per_dir = 20usize;
     let remaining = target_entries.saturating_sub(anchors.len());
-    let num_dirs = (remaining + entries_per_dir - 1) / entries_per_dir;
+    let num_dirs = remaining.div_ceil(entries_per_dir);
 
     let mut created = anchors.len();
     for i in 0..num_dirs {

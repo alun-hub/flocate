@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build, Test & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: x86_64-unknown-linux-musl
+          components: clippy
+
+      - name: Install musl-tools and groff
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools groff-base
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Check with warnings denied
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo check --all-targets --locked
+
+      - name: Clippy with warnings denied
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run full test suite
+        run: cargo test --locked
+
+      - name: Run test suite against static musl target
+        run: cargo test --locked --target x86_64-unknown-linux-musl
+
+      - name: Validate Web UI JavaScript syntax
+        run: |
+          node -e '
+            const fs = require("fs");
+            const html = fs.readFileSync("src/web/index.html", "utf8");
+            const m = html.match(/<script>([\s\S]*)<\/script>/);
+            if (!m) process.exit(1);
+            new Function(m[1]);
+            console.log("Web UI JS syntax OK");
+          '
+
+      - name: Lint manpage with groff
+        run: |
+          groff -man -Tutf8 -z -ww doc/flocate.1
