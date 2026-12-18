@@ -2,16 +2,20 @@
 name: flocate-release
 description: >-
   Use when creating a new release of flocate, bumping its version, building RPM
-  and SRPM packages via rpmbuild, or publishing downloadable RPM packages to
-  GitHub Releases (alun-hub/flocate).
+  and SRPM packages via rpmbuild, or publishing a release. Every release goes to
+  both GitHub Releases and Fedora COPR (alun-hub/flocate).
 ---
 
 # flocate Release & RPM Publishing Workflow
 
 This skill guides releasing a new version of `flocate`, verifying version
 consistency, building binary `.rpm` and `.src.rpm` packages with `rpmbuild`,
-generating `SHA256SUMS`, tagging Git, and uploading the RPM artifacts to GitHub
-Releases via `gh`.
+generating `SHA256SUMS`, tagging Git, uploading the RPM artifacts to GitHub
+Releases via `gh`, and building the release in Fedora COPR.
+
+**A release is not finished until it is in COPR.** Users who installed from COPR only get versions
+that are built there. `release.sh` does it automatically; never skip it or report a release as done
+before step 5 is verified.
 
 ## Versioning Convention (Mandatory)
 
@@ -38,6 +42,7 @@ All five locations **must** match before building:
 ## Prerequisites
 
 - `git`, `cargo`, `rpmbuild`, `groff`, `sha256sum`, and `gh` (`gh auth status` authenticated).
+- `podman` and `copr-cli` with a valid token in `~/.config/copr` (never print or commit that file). Check with `packaging/copr-build.sh --check`.
 - Clean working tree with all release changes committed (`git archive` only packages `HEAD`).
 
 ## Procedure
@@ -80,11 +85,15 @@ script without `--rpm-only`):
 ./.agents/skills/flocate-release/scripts/release.sh --publish
 ```
 
+This also builds the release in COPR and waits for the result, which takes about 10 minutes in total.
+Run it in the background if commands have a time limit, and check its exit code: a non-zero exit after
+"Release published" means that the version is on GitHub but **not** in COPR.
+
 Optional flags:
 - `--rpm-only`: Run checks and build `.rpm`, `.src.rpm`, and `SHA256SUMS` into `dist/release-<VERSION>/` without tagging or uploading.
 - `--publish`: Reuse already-built artifacts in `dist/release-<VERSION>/` (or build if missing), create/push annotated tag `v<VERSION>`, and publish/update the GitHub Release via `gh release create` with the `.rpm`, `.src.rpm`, and `SHA256SUMS` attached.
 - `--notes-file <PATH>`: Use a custom release notes markdown file (defaults to `--generate-notes`).
-- `--prerelease`: Mark the GitHub Release as a pre-release.
+- `--prerelease`: Mark the GitHub Release as a pre-release. The only case where COPR is skipped.
 
 ### 4. Verify Release
 Confirm the release URL and downloadable assets:
@@ -92,17 +101,28 @@ Confirm the release URL and downloadable assets:
 gh release view "v<VERSION>"
 ```
 
-### 5. Build in Fedora COPR
-Run after the GitHub Release, from a clone that has the tag:
+### 5. Verify COPR (Mandatory)
+Check that the version was built, and that it can be installed:
 
 ```bash
-packaging/copr-build.sh --dry-run    # source RPM + offline test builds on Fedora 44 and 45
-packaging/copr-build.sh              # the same, then upload to alun-hub/flocate and wait
+copr-cli get-package alun-hub/flocate --name flocate --with-latest-succeeded-build
+podman run --rm registry.fedoraproject.org/fedora:45 sh -c \
+  'dnf -y -q install dnf5-plugins && dnf -y copr enable alun-hub/flocate && dnf -y install flocate && flocate --version'
 ```
 
-- **COPR is public** and gets the complete source code. The script refuses to upload while the
-  GitHub repository is private. Ask the user before the first upload.
-- The first time, add `--create-project`.
-- Use `--release 2` (3, …) to build the same version again; COPR users only get an update if the
-  package release increases.
-- `copr-cli` reads its token from `~/.config/copr`. Never print or commit that file.
+If the COPR step failed, fix the cause and run only that step again:
+
+```bash
+packaging/copr-build.sh --dry-run    # source RPM + offline test builds on Fedora 44 and 45, no upload
+packaging/copr-build.sh              # the same, then upload and wait
+```
+
+- Both commands use the latest tag; choose another with `--tag v<VERSION>`.
+- If waiting is interrupted, the build continues on the server: `copr-cli watch-build <ID>`. Do not
+  upload it again.
+- A version that COPR already has is not uploaded again. To rebuild it, use `--release 2` (3, …):
+  COPR users only get an update if the package release increases.
+- **COPR is public** and gets the complete source code. The script refuses to upload while the GitHub
+  repository is private.
+- When a new Fedora version is out, add it to `FLOCATE_COPR_CHROOTS` in the script, to the project
+  (`copr-cli modify flocate --chroot …`, listing all chroots) and to the README.

@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Build a released flocate version in Fedora COPR.
 #
-#   packaging/copr-build.sh [--dry-run] [--tag vX.YY] [--release N] [--create-project]
+#   packaging/copr-build.sh [--check | --dry-run] [--tag vX.YY] [--release N] [--create-project]
+#
+# release.sh runs this for every release. Nothing is uploaded if COPR already has the version.
 #
 #   1. Check the prerequisites, and that the tag on GitHub is the local one.
 #   2. Create the sources from the tag and build a source RPM from them.
 #   3. Build that source RPM without network access in a Fedora container, like COPR does.
 #   4. Upload it to COPR and wait for the result.
 #
-# --dry-run stops after step 3, so nothing is uploaded. --release N raises the package release when
+# --check only checks tools, login and that the repository is public. --dry-run stops after step 3,
+# so nothing is uploaded. --release N raises the package release when
 # the same version must be built again. --create-project creates the COPR project first.
 #
 # COPR IS PUBLIC: the source RPM contains the complete source code. The script therefore refuses to
@@ -23,6 +26,7 @@ PROJECT="${FLOCATE_COPR_PROJECT:-alun-hub/flocate}"
 GH_REPO="alun-hub/flocate"
 read -ra CHROOTS <<< "${FLOCATE_COPR_CHROOTS:-fedora-44-x86_64 fedora-45-x86_64}"
 DRY_RUN=0
+CHECK=0
 CREATE_PROJECT=0
 TAG=""
 RELEASE=1
@@ -33,10 +37,11 @@ info() { echo "copr: $*"; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift ;;
+    --check) CHECK=1; shift ;;
     --create-project) CREATE_PROJECT=1; shift ;;
     --tag) TAG="${2:?--tag needs a value}"; shift 2 ;;
     --release) RELEASE="${2:?--release needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fail "unknown option: $1" ;;
   esac
 done
@@ -48,13 +53,35 @@ done
 for tool in gh copr-cli rpmbuild podman cargo python3 xz; do
   command -v "$tool" >/dev/null || fail "'$tool' is not installed"
 done
-COMMIT="$(git -C "$REPO_ROOT" rev-parse "refs/tags/${TAG}^{commit}" 2>/dev/null)" || fail "no local tag $TAG"
-REMOTE_COMMIT="$(gh api "repos/${GH_REPO}/commits/${TAG}" -q .sha)" || fail "tag $TAG is not on GitHub"
-[[ "$COMMIT" == "$REMOTE_COMMIT" ]] || fail "tag $TAG differs between this clone and GitHub"
 if [[ "$DRY_RUN" -eq 0 ]]; then
   [[ "$(gh repo view "$GH_REPO" --json visibility -q .visibility)" == "PUBLIC" ]] \
     || fail "$GH_REPO is private, and COPR would publish its source code. Make it public first."
   copr-cli whoami >/dev/null || fail "copr-cli cannot log in; renew the token at https://copr.fedorainfracloud.org/api/"
+fi
+if [[ "$CHECK" -eq 1 ]]; then
+  info "ready to build in $PROJECT"
+  exit 0
+fi
+COMMIT="$(git -C "$REPO_ROOT" rev-parse "refs/tags/${TAG}^{commit}" 2>/dev/null)" || fail "no local tag $TAG"
+REMOTE_COMMIT="$(gh api "repos/${GH_REPO}/commits/${TAG}" -q .sha)" || fail "tag $TAG is not on GitHub"
+[[ "$COMMIT" == "$REMOTE_COMMIT" ]] || fail "tag $TAG differs between this clone and GitHub"
+if [[ "$DRY_RUN" -eq 0 && "$CREATE_PROJECT" -eq 0 ]]; then
+  PACKAGE="$(copr-cli get-package "$PROJECT" --name flocate --with-latest-succeeded-build --with-latest-build --output-format json)" \
+    || fail "cannot read package flocate in $PROJECT"
+  # Prints the state if the version is built or being built. Anything unexpected must stop the upload.
+  STATE="$(python3 -c 'import json, sys
+package = json.load(sys.stdin)
+for key in ("latest_succeeded_build", "latest_build"):
+    build = package[key]
+    if build and build["state"] not in ("failed", "canceled"):
+        if (build["source_package"] or {}).get("version") == sys.argv[1]:
+            print(build["state"], build["id"])
+            break' "${TAG#v}-${RELEASE}" <<< "$PACKAGE")" || fail "cannot interpret the answer from COPR"
+  case "$STATE" in
+    "") ;;
+    succeeded*) info "${TAG#v}-${RELEASE} is already in $PROJECT; use --release N to build it again"; exit 0 ;;
+    *) fail "${TAG#v}-${RELEASE} is already being built (state and build id: $STATE); wait with: copr-cli watch-build ${STATE#* }" ;;
+  esac
 fi
 
 # 2. Source RPM
@@ -79,7 +106,8 @@ for chroot in "${CHROOTS[@]}"; do
   version="${BASH_REMATCH[1]}"
   image="localhost/flocate-copr-test:$version"
   info "test build for $chroot"
-  podman build -q -t "$image" - >/dev/null <<DOCKER
+  podman build -q --pull=newer -t "$image" - > "$WORK/$chroot-image.log" 2>&1 <<DOCKER \
+    || { tail -n 40 "$WORK/$chroot-image.log" >&2; fail "could not prepare the test image for $chroot"; }
 FROM registry.fedoraproject.org/fedora:$version
 RUN dnf -y -q install rpm-build cargo rustc gcc systemd-rpm-macros && useradd builder
 DOCKER

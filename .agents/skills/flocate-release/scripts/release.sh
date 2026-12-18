@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # flocate release helper: validates versions, runs tests, builds RPM + SRPM,
-# generates SHA256SUMS, tags HEAD, pushes, and publishes a GitHub Release.
+# generates SHA256SUMS, tags HEAD, pushes, publishes a GitHub Release, and builds it in Fedora COPR.
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
@@ -34,9 +34,11 @@ while [[ $# -gt 0 ]]; do
 Usage: release.sh [--rpm-only | --publish] [--notes-file FILE] [--prerelease]
 
 Modes:
-  (default)   Run checks, build RPM/SRPM, tag, push, and publish GitHub Release.
+  (default)   Run checks, build RPM/SRPM, tag, push, publish GitHub Release, and build in COPR.
   --rpm-only  Run checks and build RPM/SRPM + SHA256SUMS into dist/release-<VERSION>/.
-  --publish   Tag, push, and upload artifacts from dist/release-<VERSION>/ to GitHub Releases.
+  --publish   Tag, push, and upload artifacts from dist/release-<VERSION>/ to GitHub Releases, then build in COPR.
+
+A release always goes to COPR, except with --prerelease, since COPR users get it with `dnf upgrade`.
 EOF
       exit 0
       ;;
@@ -157,6 +159,8 @@ publish_release() {
     exit 2
   fi
   gh auth status >/dev/null
+  # Find COPR problems before anything is published.
+  [[ "$PRERELEASE" -eq 1 ]] || packaging/copr-build.sh --check
 
   if ! git rev-parse "$TAG" >/dev/null 2>&1; then
     echo "==> Creating annotated tag $TAG..."
@@ -193,6 +197,16 @@ publish_release() {
 
   echo "==> Release published:"
   gh release view "$TAG" --json url -q .url
+
+  if [[ "$PRERELEASE" -eq 1 ]]; then
+    echo "==> Pre-release: not building in COPR."
+    return
+  fi
+  echo "==> Building $TAG in COPR..."
+  if ! packaging/copr-build.sh --tag "$TAG"; then
+    echo "ERROR: $TAG is on GitHub but NOT in COPR. Fix the problem and run: packaging/copr-build.sh --tag $TAG" >&2
+    exit 1
+  fi
 }
 
 case "$MODE" in
