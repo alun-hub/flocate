@@ -238,7 +238,7 @@
     .example:hover b { color: var(--accent); }
     .example i { font: 400 15px var(--sans); color: var(--ink-soft); padding: 0 6px; }
     .syntax { margin: 0; display: grid; gap: 12px; }
-    .syntax div { display: grid; grid-template-columns: 148px 1fr; align-items: baseline; }
+    .syntax div { display: grid; grid-template-columns: 172px 1fr; align-items: baseline; }
     .syntax dd { margin: 0; color: var(--ink-soft); }
     .status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 20px; margin-top: 48px; color: var(--ink-soft); }
     .status-row .btn { color: var(--ink); }
@@ -278,6 +278,8 @@
       padding: 8px 20px 10px;
       color: var(--ink-soft);
     }
+    .sort select { border: 0; border-radius: 6px; padding: 3px 4px; background: var(--paper); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+    .sort select:hover { background: var(--hover); }
     .legend { display: flex; flex-wrap: wrap; gap: 0 4px; margin-left: auto; }
     .legend button { border: 0; background: none; padding: 4px 6px; color: var(--ink-soft); }
     .legend button:hover { color: var(--ink); }
@@ -422,6 +424,8 @@
           <dl class="syntax">
             <div><dt><button type="button" class="example" data-example="ssh @conf"><b>ssh @conf</b></button></dt><dd>only config files</dd></div>
             <div><dt><button type="button" class="example" data-example="ssh !old"><b>ssh !old</b></button></dt><dd>leave out names with “old”</dd></div>
+            <div><dt><button type="button" class="example" data-example="@conf changed:7d"><b>@conf changed:7d</b></button></dt><dd>changed in the last 7 days</dd></div>
+            <div><dt><button type="button" class="example" data-example="size:100M"><b>size:100M</b></button></dt><dd>files of at least 100 MiB</dd></div>
             <div><dt><button type="button" class="example" data-example="etc host"><b>etc host</b></button></dt><dd>words from the folder and the name</dd></div>
             <div><dt><button type="button" class="example" data-example="@conf /listen"><b>@conf /listen</b></button></dt><dd>the text “listen” inside config files</dd></div>
           </dl>
@@ -440,6 +444,13 @@
       <section class="results-pane" aria-label="Search results">
         <div class="results-meta">
           <span id="results-summary" role="status"></span>
+          <label class="sort">Sort by
+            <select id="sort-select" title="Alt+O">
+              <option value="best">best match</option>
+              <option value="changed">last changed</option>
+              <option value="size">largest</option>
+            </select>
+          </label>
           <div class="legend" id="tier-legend" role="group" aria-label="Go to the first result of a kind"></div>
           <button type="button" class="btn" id="preview-show-btn" title="F2" hidden>Show preview</button>
         </div>
@@ -482,6 +493,7 @@
       <tr><td>Alt+1 to Alt+8</td><td>Choose file types</td></tr>
       <tr><td>Alt+E S F B</td><td>Choose Exact, Substring, Fuzzy or Broad</td></tr>
       <tr><td>Alt+U</td><td>Update the index</td></tr>
+      <tr><td>Alt+O</td><td>Change the order of the results</td></tr>
       <tr><td>F2</td><td>Show or hide the preview</td></tr>
       <tr><td>Esc</td><td>Start over</td></tr>
     </table>
@@ -494,6 +506,7 @@
     const state = {
       q: "",
       mode: "typo",
+      sort: "best",
       hasSubmitted: false,
       hits: [],
       selected: -1,
@@ -526,9 +539,11 @@
     const matchNextBtn = document.getElementById("match-next-btn");
     const tierLegend = document.getElementById("tier-legend");
     const previewShowBtn = document.getElementById("preview-show-btn");
+    const sortSelect = document.getElementById("sort-select");
     const keysDialog = document.getElementById("keys-dialog");
     const toastEl = document.getElementById("toast");
 
+    const SORT_ORDER = ["best", "changed", "size"];
     const TYPE_ORDER = ["all", "dir", "bin", "conf", "lib", "script", "doc", "code"];
     const TYPE_NAMES = {
       DIR: "folder", LINK: "link", BIN: "program", CONF: "config", LIB: "library", SCR: "script",
@@ -557,7 +572,7 @@
         showToast("Only files can be opened in the editor.");
         return;
       }
-      const params = new URLSearchParams({ id: String(hit.id) });
+      const params = new URLSearchParams({ index: hit.index, id: hit.id });
       const shown = state.preview && state.preview.hit === hit ? currentMatchLine() : null;
       const line = shown || hit.line_no;
       if (line) params.set("line", String(line));
@@ -657,6 +672,7 @@
         btn.classList.toggle("active", isActive);
         btn.setAttribute("aria-pressed", isActive);
       });
+      sortSelect.value = state.sort;
       const level = MODE_ORDER.indexOf(state.mode);
       document.querySelectorAll("#mode-scale .stop").forEach((stop, i) => {
         stop.classList.toggle("on", i <= level);
@@ -692,6 +708,7 @@
         state.hasSubmitted = false;
       }
       updateModeIndicators();
+      updateAddress(!immediate);
       clearTimeout(state.debounceTimer);
       if (!state.hasSubmitted) {
         if (state.searchAbort) state.searchAbort.abort();
@@ -712,6 +729,7 @@
       const params = new URLSearchParams({
         q: state.q,
         mode: state.mode,
+        sort: state.sort,
       });
 
       resultsSummary.textContent = hasContentSlash(state.q) ? "Searching inside files…" : "Searching…";
@@ -730,7 +748,7 @@
           return;
         }
 
-        state.hits = data.hits || [];
+        state.hits = (data.hits || []).map(hit => ({ ...hit, index: data.index }));
         state.hitsQuery = params.get("q");
         state.selected = state.hits.length > 0 ? 0 : -1;
 
@@ -745,7 +763,7 @@
         } else if (total > state.hits.length) {
           summary += `, showing the first ${state.hits.length}`;
         }
-        resultsSummary.textContent = summary;
+        resultsSummary.textContent = data.problem || summary;
 
         renderHits();
         if (state.selected >= 0) {
@@ -850,6 +868,49 @@
       }
     }
 
+    function setSort(sort) {
+      state.sort = sort;
+      input.focus();
+      scheduleSearch(true);
+    }
+
+    // The search is kept in the address after #, so that Back, reloading and bookmarks work.
+    // Browsers never send that part to the server.
+    function searchAddress() {
+      if (!state.hasSubmitted) return location.pathname;
+      const params = new URLSearchParams({ q: state.q.trim() });
+      if (state.mode !== "typo") params.set("mode", state.mode);
+      if (state.sort !== "best") params.set("sort", state.sort);
+      return location.pathname + "#" + params;
+    }
+
+    let lastTyped = 0;
+    let openingAddress = false; // following Back must not add a new step
+    function updateAddress(typing) {
+      document.title = state.hasSubmitted ? `${state.q.trim()} - flocate` : "flocate";
+      // Letters typed after each other are one step for Back; a pause starts a new one.
+      const continued = typing && Date.now() - lastTyped < 1500;
+      lastTyped = typing ? Date.now() : 0;
+      const address = searchAddress();
+      if (address === location.pathname + location.hash) return;
+      if (continued || openingAddress) history.replaceState(null, "", address);
+      else history.pushState(null, "", address);
+    }
+
+    function openAddress() {
+      const params = new URLSearchParams(location.hash.slice(1));
+      const known = (value, list, fallback) => (list.includes(value) ? value : fallback);
+      state.q = params.get("q") || "";
+      state.mode = known(params.get("mode"), MODE_ORDER, "typo");
+      state.sort = known(params.get("sort"), SORT_ORDER, "best");
+      state.hasSubmitted = state.q.trim() !== "";
+      input.value = state.q;
+      lastTyped = 0;
+      openingAddress = true;
+      scheduleSearch(true);
+      openingAddress = false;
+    }
+
     function setMode(mode) {
       state.mode = mode;
       input.focus();
@@ -885,7 +946,7 @@
         renderHighlightedName(name, hit.name, hit.highlights);
         const dir = element("span", "hit-dir");
         dir.appendChild(element("bdi", "", hit.dir.length > 1 ? hit.dir.replace(/\/$/, "") : hit.dir));
-        row.append(name, dir, element("span", "hit-type", TYPE_NAMES[hit.badge] || ""));
+        row.append(name, dir, element("span", "hit-type", hit.detail !== null ? hit.detail : TYPE_NAMES[hit.badge] || ""));
         li.appendChild(row);
 
         if (hit.line_no) {
@@ -962,7 +1023,7 @@
     }
 
     async function fetchPreview(hit, extra, signal) {
-      const params = new URLSearchParams({ id: String(hit.id), q: state.hitsQuery, ...extra });
+      const params = new URLSearchParams({ index: hit.index, id: hit.id, q: state.hitsQuery, ...extra });
       const res = await fetch("/api/preview?" + params.toString(), { signal });
       return res.json();
     }
@@ -1275,6 +1336,8 @@
     document.querySelectorAll("[data-keys]").forEach((btn) => {
       btn.addEventListener("click", () => keysDialog.showModal());
     });
+    sortSelect.addEventListener("change", () => setSort(sortSelect.value));
+    window.addEventListener("popstate", openAddress);
     previewShowBtn.addEventListener("click", () => togglePreview(true));
     document.getElementById("preview-hide-btn").addEventListener("click", () => togglePreview(false));
 
@@ -1339,6 +1402,11 @@
           }
           return;
         }
+        if (k === "o") {
+          e.preventDefault();
+          setSort(SORT_ORDER[(SORT_ORDER.indexOf(state.sort) + 1) % SORT_ORDER.length]);
+          return;
+        }
         if (k === "e") { e.preventDefault(); state.mode = "exact"; scheduleSearch(true); return; }
         if (k === "s") { e.preventDefault(); state.mode = "substring"; scheduleSearch(true); return; }
         if (k === "f") { e.preventDefault(); state.mode = "fuzzy"; scheduleSearch(true); return; }
@@ -1361,7 +1429,7 @@
       }
     });
 
-    updateModeIndicators();
+    openAddress();
     fetchStats();
   </script>
 </body>

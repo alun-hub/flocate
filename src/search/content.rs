@@ -12,6 +12,7 @@ use rayon::prelude::*;
 use crate::classify::TypeFlags;
 use crate::index::format::IndexFile;
 use crate::output::sanitize_for_terminal;
+use crate::search::filter::SortOrder;
 use crate::search::query::Query;
 use crate::search::ranker::{SearchContext, SearchHit, search_index_cancellable};
 use crate::security::VisibilityChecker;
@@ -61,6 +62,9 @@ pub fn is_searchable_text_entry(tf: TypeFlags, size: u64, max_size: u64) -> bool
     }
     true
 }
+
+/// Files read at a time when the order of the results must be exact.
+const ORDERED_BATCH: usize = 1024;
 
 /// Two-stage index-guided parallel content search:
 /// 1. Uses `flocate`'s RAM index to filter by filename/type/dir/exclude and skip non-text/huge files.
@@ -126,7 +130,7 @@ pub fn search_content_in(
             .get(entry.dir_id as usize)
             .map(|d| d.noise_level)
             .unwrap_or(0);
-        if noise >= 2 {
+        if noise >= 2 && query.sort == SortOrder::Best {
             noisy_wave.push(hit);
         } else {
             clean_wave.push(hit);
@@ -140,17 +144,29 @@ pub fn search_content_in(
     let needle = CompiledNeedle::new(pattern);
 
     // Wave 1: Clean directories first so relevant user/system files are found immediately.
-    let mut results = scan_wave(
-        index,
-        &clean_wave,
-        &needle,
-        max_file_size as usize,
-        cancel,
-        max_results,
-        enforce_visibility,
-        &found_count,
-        &files_read,
-    )?;
+    // Best-match order is approximate, so one scan may stop anywhere. In the other orders the first
+    // results must really be the first: read whole batches in order until there are enough.
+    let (batch, batch_limit) = match query.sort {
+        SortOrder::Best => (clean_wave.len().max(1), max_results),
+        SortOrder::Changed | SortOrder::Size => (ORDERED_BATCH, None),
+    };
+    let mut results = Vec::new();
+    for part in clean_wave.chunks(batch) {
+        if max_results.is_some_and(|lim| results.len() >= lim) {
+            break;
+        }
+        results.extend(scan_wave(
+            index,
+            part,
+            &needle,
+            max_file_size as usize,
+            cancel,
+            batch_limit,
+            enforce_visibility,
+            &found_count,
+            &files_read,
+        )?);
+    }
 
     // Wave 2: Noisy directories (`.git`, `node_modules`, `target`) only if more results are needed.
     let need_more = max_results.is_none_or(|lim| found_count.load(Ordering::Relaxed) < lim);
@@ -174,7 +190,7 @@ pub fn search_content_in(
     }
 
     // Sort deterministically by filename/context/noise score DESC, then entry_idx ASC.
-    results.par_sort_unstable_by(|a, b| a.hit.cmp_rank(&b.hit));
+    results.par_sort_unstable_by(|a, b| a.hit.cmp_rank(&b.hit, query.sort));
 
     if let Some(lim) = max_results {
         results.truncate(lim);

@@ -5,7 +5,7 @@ use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 use std::path::Path;
 
-use crate::index::format::{EntryRecord, IndexError, IndexFile, NO_PARENT};
+use crate::index::format::{EntryRecord, IndexFile, NO_PARENT};
 use crate::output::exists_lstat;
 
 /// Hardcoded path to the optional root-built system index.
@@ -63,39 +63,6 @@ pub fn drop_privileges_permanently() -> Result<(), String> {
     }
 
     Ok(())
-}
-
-/// Open ONLY the hardcoded system index (`/var/cache/flocate/index.floc`) with `O_NOFOLLOW | O_CLOEXEC`,
-/// then unconditionally and permanently drop elevated privileges BEFORE returning or validating.
-pub fn open_system_index_and_drop() -> Result<IndexFile, IndexError> {
-    struct DropGuard;
-    impl Drop for DropGuard {
-        fn drop(&mut self) {
-            if let Err(msg) = drop_privileges_permanently() {
-                eprintln!("flocate: fatal security error: {msg}");
-                std::process::abort();
-            }
-        }
-    }
-
-    let open_res = {
-        let _guard = DropGuard;
-        OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(SYSTEM_DB_PATH)
-    };
-    // Privileges are now permanently dropped.
-
-    let file = match open_res {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Err(IndexError::NotFound(SYSTEM_DB_PATH.to_string()));
-        }
-        Err(e) => return Err(IndexError::Io(e)),
-    };
-
-    IndexFile::from_file(file)
 }
 
 /// Look up the GID of `name`, ignoring root's group and regular (non-system) groups: a login

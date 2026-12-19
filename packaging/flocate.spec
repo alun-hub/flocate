@@ -5,7 +5,7 @@
 %global __brp_mangle_shebangs_exclude_from ^/usr/src/debug/
 
 Name:           flocate
-Version:        0.65
+Version:        0.66
 Release:        1%{?dist}
 Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
 
@@ -84,7 +84,7 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %files
 %license LICENSE THIRD-PARTY-LICENSES
 %doc README.md contrib/flocate.example.toml doc/SHARED_INDEX.md
-# setgid (never setuid): the group is only held while opening the shared system index
+# setgid (never setuid): the group is only used for opening the shared system index
 %attr(2755,root,flocate) %{_bindir}/flocate
 %{_sysusersdir}/flocate.conf
 %dir %attr(0750,root,flocate) %{_localstatedir}/cache/flocate
@@ -104,6 +104,13 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %{_userunitdir}/flocate-web.service
 
 %changelog
+* Sat Dec 19 2026 alun <alun@localhost> - 0.66-1
+- Release 0.66: Filter by time of change and size, and sort by them
+- Keep the search in the address of the Web UI, so that Back and bookmarks work
+- Notice updated indexes in a TUI or Web UI that is left open
+- Show both indexes in --stats
+- Never open another file than the selected one after an index update in the Web UI
+
 * Sat Dec 19 2026 alun <alun@localhost> - 0.65-1
 - Release 0.65: Copy the selected path and update the index from the TUI
 - Light and dark mode in the Web UI

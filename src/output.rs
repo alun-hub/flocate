@@ -51,7 +51,8 @@ pub fn write_hits<W: Write>(
                 .get(entry.dir_id as usize)
                 .map(|d| d.noise_level)
                 .unwrap_or(0);
-            write_colored_row(&mut out, entry, dir_path, name, noise, &query.terms)
+            write_detail(&mut out, query, hit)
+                .and_then(|()| write_colored_row(&mut out, entry, dir_path, name, noise, &query.terms))
         } else {
             write_raw_row(&mut out, &full_path, opts.print0)
         };
@@ -104,16 +105,18 @@ pub fn write_content_hits<W: Write>(
                 .get(entry.dir_id as usize)
                 .map(|d| d.noise_level)
                 .unwrap_or(0);
-            write_colored_content_row(
-                &mut out,
-                entry,
-                dir_path,
-                name,
-                noise,
-                &query.terms,
-                ch.content.line_no,
-                &ch.content.line_text,
-            )
+            write_detail(&mut out, query, &ch.hit).and_then(|()| {
+                write_colored_content_row(
+                    &mut out,
+                    entry,
+                    dir_path,
+                    name,
+                    noise,
+                    &query.terms,
+                    ch.content.line_no,
+                    &ch.content.line_text,
+                )
+            })
         } else {
             write_raw_row(&mut out, &full_path, opts.print0)
         };
@@ -129,6 +132,14 @@ pub fn write_content_hits<W: Write>(
         Ok(()) => Ok(emitted),
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(emitted),
         Err(e) => Err(e),
+    }
+}
+
+/// Time of change or size in front of the row, if the query is about it.
+fn write_detail<W: Write>(out: &mut W, query: &Query, hit: &SearchHit) -> io::Result<()> {
+    match query.detail() {
+        Some(detail) => write!(out, "\x1b[36m{:>w$}\x1b[0m  ", detail.format(hit.value), w = detail.width()),
+        None => Ok(()),
     }
 }
 
@@ -334,6 +345,15 @@ pub fn exists_lstat(path: &[u8]) -> bool {
     };
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe { libc::lstat(c_path.as_ptr(), &mut st) == 0 }
+}
+
+/// Time of the last change in nanoseconds, and size in bytes, without following symbolic links.
+pub fn file_times_and_size(path: &[u8]) -> Option<(i64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(std::ffi::OsStr::from_bytes(path)).ok()?;
+    let changed = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
+    Some((changed, meta.len()))
 }
 
 /// Format Unix timestamp (seconds) as local time `yyyy-mm-dd HH:mm` (24h).

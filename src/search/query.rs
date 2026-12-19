@@ -1,4 +1,5 @@
 use crate::classify::TypeFlags;
+use crate::search::filter::{Detail, FileFilter, SortOrder};
 use crate::search::matcher::MatchMode;
 
 /// A single compiled positive search term.
@@ -57,6 +58,11 @@ pub struct Query {
     pub dir_filter: Option<Vec<u8>>,
     pub match_mode: MatchMode,
     pub content_query: Option<String>,
+    /// `changed:` and `size:`.
+    pub filter: FileFilter,
+    pub sort: SortOrder,
+    /// Why a filter in the query was ignored.
+    pub problem: Option<String>,
 }
 
 impl Query {
@@ -108,6 +114,17 @@ impl Query {
             // A CLI argument containing whitespace came from shell quoting (e.g. `flocate "min fil"`).
             if arg.bytes().any(|b| b.is_ascii_whitespace()) {
                 query.terms.push(QueryTerm::new(arg.clone(), true));
+                continue;
+            }
+            // Quotes that the shell left in place, as in `flocate '"size:big"'`: search for exactly this.
+            if let Some(word) = arg.strip_prefix('"').and_then(|w| w.strip_suffix('"')) {
+                if !word.is_empty() {
+                    query.terms.push(QueryTerm::new(word.to_string(), true));
+                }
+                continue;
+            }
+            if let Some(added) = query.filter.add_token(arg) {
+                added?;
                 continue;
             }
             if let Some(rest) = arg.strip_prefix('@') {
@@ -169,6 +186,10 @@ impl Query {
                     i += 1;
                 }
                 let tok = &input[start..i];
+                if let Some(added) = query.filter.add_token(tok) {
+                    query.problem = added.err().or(query.problem);
+                    continue;
+                }
                 if let Some(rest) = tok.strip_prefix('@') {
                     if let Some(tf) = TypeFlags::from_name(rest) {
                         query.type_filter = query.type_filter.union(tf);
@@ -194,6 +215,18 @@ impl Query {
             && self.excludes.is_empty()
             && self.dir_filter.is_none()
             && self.content_query.is_none()
+            && self.filter.is_empty()
+    }
+
+    /// What to show next to each result.
+    pub fn detail(&self) -> Option<Detail> {
+        match self.sort {
+            SortOrder::Changed => Some(Detail::Changed),
+            SortOrder::Size => Some(Detail::Size),
+            SortOrder::Best if self.filter.changed.is_some() => Some(Detail::Changed),
+            SortOrder::Best if self.filter.size.is_some() => Some(Detail::Size),
+            SortOrder::Best => None,
+        }
     }
 }
 
@@ -248,5 +281,17 @@ mod tests {
         assert!(q.terms[1].is_phrase);
         assert!(q.type_filter.contains(TypeFlags::DOC));
         assert_eq!(q.excludes, vec![b"draft".to_vec()]);
+    }
+
+    #[test]
+    fn quoted_words_are_not_filters() {
+        let cli = |arg: &str| Query::from_cli(&[arg.to_string()], &[], &[], None);
+        assert!(cli("size:big").is_err());
+        assert!(Query::parse_str("size:big").problem.is_some());
+        for query in [cli("\"size:big\"").unwrap(), Query::parse_str("\"size:big\"")] {
+            assert!(query.filter.is_empty() && query.problem.is_none());
+            assert_eq!(query.terms.len(), 1);
+        }
+        assert!(!cli("size:1M").unwrap().is_empty());
     }
 }

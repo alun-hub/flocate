@@ -1,4 +1,4 @@
-.TH FLOCATE 1 "2026-12-19" "flocate 0.65" "User Commands"
+.TH FLOCATE 1 "2026-12-19" "flocate 0.66" "User Commands"
 .SH NAME
 flocate \- fast fuzzy filesystem locator with typo tolerance, file type classification, content grep, and interactive TUI
 .SH SYNOPSIS
@@ -81,7 +81,11 @@ Search only your own index, not the shared system index.
 Override the number of parallel indexing threads.
 .TP
 .B \-\-stats
-Print index statistics (size, creation timestamp, format version, roots, directory/entry counts, and file type breakdown).
+Print statistics of your own index and the system index: size, creation timestamp, format version, roots, directory and entry counts, and file types. For the system index, only what you may see is counted. Combine with
+.B \-\-user
+or
+.B \-\-system
+to show only one of them.
 .TP
 .BI \-t ", " \-\-type " TYPES"
 Filter results by file type (comma-separated or repeatable):
@@ -97,6 +101,29 @@ Set how loosely names may match:
 .BR typo ).
 See
 .BR "MATCH MODES" .
+.TP
+.BI \-\-changed " WHEN"
+Only files changed in a period, e.g.
+.BR 7d ", " today " or " 2026\-12\-01..2026\-12\-24 .
+Same as
+.BI changed: when
+in the query.
+.TP
+.BI \-\-size " SIZE"
+Only files of a size, e.g.
+.BR 100M " (at least), " ..10K " or " 1M..1G .
+Same as
+.BI size: size
+in the query.
+.TP
+.BI \-\-sort " ORDER"
+Order of the results:
+.B best
+(best match, default),
+.B changed
+(last changed first) or
+.B size
+(largest first).
 .TP
 .BI \-g ", " \-\-grep " TEXT"
 Search text inside matching files using SIMD-accelerated parallel scanning. Automatically skips directories, symlinks, compiled binaries, libraries, archives, media, and files larger than 2 MiB, scanning clean directories before noisy directories.
@@ -183,6 +210,32 @@ switches to index-guided content grep inside matched text files (e.g.
 .BI """" phrase """"
 Quoted arguments containing spaces match as a phrase (e.g.
 .BR "flocate ""my file""" ).
+.TP
+.BI changed: when
+Only files changed in a period:
+.B 7d
+(the last 7 days; units
+.BR m " for minutes, " h ", " d ", " w " and " y ),
+.BR today ", " yesterday ,
+a day such as
+.BR 2026\-12\-01 ,
+or a range such as
+.BR 2026\-12\-01..2026\-12\-24 ", " 2026\-12\-01.. " or " ..1y
+(not changed for a year).
+.TP
+.BI size: size
+Only files of a size:
+.B 100M
+(at least 100 MiB; units
+.BR K ", " M ", " G " and " T ),
+.B ..10K
+(at most) or
+.BR 1M..1G .
+Directories have no size.
+.PP
+Both filters also accept
+.BR < " and " > ,
+which must be quoted in a shell. If one is given several times, all must match. Times and sizes are read from the disk, except when more than 100,000 files match the rest of the query: then the values from the last update of the index are used.
 .SH MATCH MODES
 .nh
 The match mode decides how much a file name may differ from the query. Each mode also finds everything that the modes before it find. Upper and lower case are treated alike.
@@ -363,6 +416,9 @@ Copy the path of the selected file to the clipboard without leaving the TUI. Thi
 .BR wl\-copy ", " xclip " or " xsel
 if installed. Paths with control characters are not copied. Also works in the Web UI.
 .TP
+.B Alt+O
+Change the order of the results: best match, last changed or largest. Also works in the Web UI.
+.TP
 .B Alt+U
 Update your own index in the background, as
 .B flocate \-\-update
@@ -506,7 +562,7 @@ OnCalendar=*\-*\-* 00/6:00:00
 .SH SHARED SYSTEM INDEX
 The RPM package creates the system group
 .B flocate
-and installs the binary setgid to it, so once root has built the system index it is included in every user's searches.
+and installs the binary setgid to it, so once root has built the system index it is included in every user's searches. A TUI or Web UI that is left open notices when an index is updated, and uses the new one from the next search.
 .PP
 Users only see files in directories they can list themselves. Do not add users to the
 .B flocate

@@ -239,6 +239,13 @@ fn randomized_incremental_matches_full_and_respects_uncertain() {
     )
     .unwrap();
 
+    // 4h. Change files in place, which leaves their directory unchanged, so it is reused.
+    let mut in_place: Vec<PathBuf> =
+        fs::read_dir(root.join("home/docs/2025")).unwrap().map(|e| e.unwrap().path()).collect();
+    in_place.sort();
+    fs::write(&in_place[0], b"longer than it was before").unwrap();
+    fs::set_permissions(&in_place[1], fs::Permissions::from_mode(0o755)).unwrap();
+
     // 5. Run incremental update AND full build, then compare exact equivalence!
     let s_inc = update_index(&cfg_inc, false).unwrap();
     let s_full = update_index(&cfg_full, true).unwrap();

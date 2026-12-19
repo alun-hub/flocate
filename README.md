@@ -49,7 +49,7 @@
   - Open selected files directly in your configured CLI editor (`[editor] cli` via `Ctrl+E` in TUI) or graphical editor (`[editor] gui` via **Open** / `Ctrl+E` in Web UI), jumping straight to the matched line for `/grep` hits.
 - **Security-first design**:
   - Local Web UI binds strictly to loopback (`127.0.0.1` / `::1`), refuses running as `root`, enforces fail-closed `Host` validation, CSRF header checks, and 256-bit per-session token authentication (`HttpOnly; SameSite=Strict` cookie + `0600` token file).
-  - Shared root system index opens `/var/cache/flocate/index.floc` with `O_NOFOLLOW`, permanently drops elevated privileges immediately, and verifies `R_OK | X_OK` across every ancestor directory before displaying any result.
+  - Shared root system index opens `/var/cache/flocate/index.floc` with `O_NOFOLLOW`, permanently drops elevated privileges immediately (in the Web UI and TUI, a minimal helper process that can only open this file keeps them, see [doc/SHARED_INDEX.md](doc/SHARED_INDEX.md)), and verifies `R_OK | X_OK` across every ancestor directory before displaying any result.
 - **Incremental updates & automation**: Reuses unchanged directories via `(dev_id, inode, mtime, ctime)` with `UNCERTAIN` race protection, `rules_hash` auto-rebuild, `flock`, atomic `fsync` + `rename`, and `systemd` user/system timers.
 
 ---
@@ -116,10 +116,12 @@ flocate etc ngnix conf           # Multi-term directory + filename search
 flocate -m exact ptop            # Exact filename or stem match only
 flocate @conf -g "listen 8080"   # Index-guided content grep inside config files
 flocate "my file" !bak           # Quoted phrase with inline exclusion
-flocate --stats                  # Show index statistics and type breakdown
+flocate @conf changed:1d         # Config files changed in the last 24 hours
+flocate @log size:100M --sort size  # Large log files, the largest first
+flocate --stats                  # Show statistics of your own index and the system index
 ```
 
-A search covers everything you may see: your own index (by default `$HOME`) and, if root has built one, the shared system index, without duplicates. Entries in directories you cannot list are never shown. Use `--user` or `--system` to search only one of them.
+A search covers everything you may see: your own index (by default `$HOME`) and, if root has built one, the shared system index, without duplicates. Entries in directories you cannot list are never shown. Use `--user` or `--system` to search only one of them. A TUI or Web UI that is left open notices when either index is updated, and uses the new one from the next search.
 
 ---
 
@@ -137,6 +139,23 @@ The match mode decides how much a file name may differ from what you type. Each 
 **Fuzzy or Broad?** Fuzzy lets you *leave out* characters of the name. Broad also accepts *wrong* ones: one error in words of 4–6 letters, two in longer words, and none in shorter words.
 
 Better matches are always shown first, so a stricter mode mainly shortens the list. Choose the mode with `-m`, or with `F3` and `Alt+E`/`S`/`F`/`B` in the TUI and Web UI.
+
+## Filters and Order
+
+| Filter | Finds |
+|---|---|
+| `changed:7d` | changed in the last 7 days. Units: `m` (minutes), `h`, `d`, `w`, `y` |
+| `changed:today`, `changed:yesterday`, `changed:2026-12-01` | changed on that day |
+| `changed:2026-12-01..2026-12-24`, `changed:2026-12-01..` | changed in a period, or since a day |
+| `changed:..1y` | not changed for a year |
+| `size:100M` | at least 100 MiB. Units: `K`, `M`, `G`, `T` |
+| `size:..10K`, `size:1M..1G` | at most 10 KiB, or between two sizes |
+
+Write them among the search words, or use `--changed` and `--size`. `<` and `>` also work (`size:>100M`), but must be quoted in a shell. To search for a name that looks like a filter, put it in quotes: `"size:big"` (in a shell: `'"size:big"'`).
+
+Order the results with `--sort changed` (last changed first) or `--sort size` (largest first), with `Alt+O` in the TUI, or with the menu above the results in the Web UI. The time or size is then shown next to each result.
+
+Times and sizes are read from the disk, so recent changes count. Only when more than 100,000 files match the rest of the query are the values from the last index update used. New files are always found after the next update.
 
 ### Other terms
 
@@ -168,6 +187,8 @@ Better matches are always shown first, so a stricter mode mainly shortens the li
 | `F5` / `Alt+→` | Go to the preview: arrows and `PgUp`/`PgDn` scroll, `n` / `N` step through matches, `Esc` returns | Click in the preview (or `Tab` to it) for the same keys |
 | `F2` / `Ctrl+O` | Toggle preview pane | Same (`F2`), or click `Hide` / `Show preview` |
 | `Alt+C` | Copy the selected path to the clipboard (through the terminal with OSC 52, and with `wl-copy`, `xclip` or `xsel` if installed) | Same, or `Enter`, or click `Copy` |
+| `Alt+O` | Change the order: best match, last changed, largest | Same, or use the menu above the results |
+| – | Start with a search from the command line, e.g. `flocate -i sudo @conf` | The search is in the address after `#`, so Back, reloading and bookmarks work. It is never sent to the server. |
 | `Alt+U` | Update your own index in the background and repeat the search | Same, or click `Update index` |
 | – | The terminal decides the colors, so there is no light or dark mode to choose | Click `Light mode` / `Dark mode`; follows the system until then |
 | `Ctrl+U` / `Ctrl+W` | Clear query / delete previous word | Standard input editing |

@@ -26,6 +26,9 @@ _flocate() {
 '--dir=[Restrict search to a directory (absolute prefix or substring)]:DIR:_default' \
 '-m+[Match mode\: exact (whole name), substring, fuzzy (letters in order, with gaps) or broad (also misspelled; default)]:MODE:_default' \
 '--mode=[Match mode\: exact (whole name), substring, fuzzy (letters in order, with gaps) or broad (also misspelled; default)]:MODE:_default' \
+'--changed=[Only files changed in a period, e.g. 7d (the last 7 days), today, 2026-12-01 or 2026-12-01..2026-12-24]:WHEN:_default' \
+'--size=[Only files of a size, e.g. 100M (at least), ..10K (at most) or 1M..1G]:SIZE:_default' \
+'--sort=[Order of the results\: best (best match; default), changed (last changed first) or size (largest first)]:ORDER:_default' \
 '-g+[Search text inside matching files (skips binaries, media, archives, and >2 MiB files)]:TEXT:_default' \
 '--grep=[Search text inside matching files (skips binaries, media, archives, and >2 MiB files)]:TEXT:_default' \
 '*--exclude=[Exclude paths or filenames containing this pattern]:PATTERN:_default' \

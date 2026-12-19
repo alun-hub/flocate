@@ -1,6 +1,6 @@
 use std::fs::OpenOptions;
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -16,13 +16,16 @@ use flocate::output::{
     stdin_and_stdout_are_tty, stdout_is_tty, write_content_hits, write_hits,
 };
 use flocate::search::content::DEFAULT_MAX_GREP_FILE_SIZE;
+use flocate::search::filter::SortOrder;
 use flocate::search::matcher::MatchMode;
 use flocate::search::query::Query;
 use flocate::search::ranker::SearchContext;
 use flocate::search::set::IndexSet;
 use flocate::security::{
-    drop_privileges_permanently, is_running_as_root, open_system_index_and_drop,
+    SYSTEM_DB_PATH, drop_privileges_permanently, is_dir_chain_accessible_path, is_running_as_root,
+    visible_dirs,
 };
+use flocate::system_index::{SystemIndexWatcher, open_system_index_and_drop};
 use flocate::tui::{TuiOptions, run_tui, write_selected_path};
 use flocate::web::{WebServerOptions, run_web_server};
 
@@ -84,6 +87,18 @@ struct Cli {
     /// Match mode: exact (whole name), substring, fuzzy (letters in order, with gaps) or broad (also misspelled; default)
     #[arg(short = 'm', long = "mode", value_name = "MODE")]
     mode: Option<String>,
+
+    /// Only files changed in a period, e.g. 7d (the last 7 days), today, 2026-12-01 or 2026-12-01..2026-12-24
+    #[arg(long, value_name = "WHEN", allow_hyphen_values = true)]
+    changed: Option<String>,
+
+    /// Only files of a size, e.g. 100M (at least), ..10K (at most) or 1M..1G
+    #[arg(long, value_name = "SIZE", allow_hyphen_values = true)]
+    size: Option<String>,
+
+    /// Order of the results: best (best match; default), changed (last changed first) or size (largest first)
+    #[arg(long, value_name = "ORDER")]
+    sort: Option<String>,
 
     /// Search text inside matching files (skips binaries, media, archives, and >2 MiB files)
     #[arg(short = 'g', long = "grep", value_name = "TEXT")]
@@ -155,26 +170,33 @@ fn main() -> ExitCode {
     // Security boundary: if the shared system index may be searched, open ONLY the hardcoded
     // system index path and permanently drop any elevated GID immediately.
     // For all other operations, drop privileges immediately before touching any files.
-    let searching = !cli.update && !cli.stats;
+    let reading = !cli.update;
+    // Only programs that keep running need to notice a newer system index.
+    let watch = !cli.stats && (cli.web || cli.web_if_enabled || cli.interactive || cli.query.is_empty());
+    let mut system_watcher = None;
     let mut system_index_error: Option<IndexError> = None;
     let system_index: Option<Arc<IndexFile>> =
-        if cli.system && searching {
+        if cli.system && reading {
             if cli.db.is_some() {
                 let _ = drop_privileges_permanently();
                 eprintln!("flocate: --system cannot be combined with --db.");
                 return ExitCode::from(2);
             }
-            match open_system_index_and_drop() {
+            let (opened, watcher) = open_system_index_and_drop(watch);
+            system_watcher = watcher;
+            match opened {
                 Ok(idx) => Some(Arc::new(idx)),
                 Err(e) => {
                     eprintln!("flocate: {e}");
                     return ExitCode::from(2);
                 }
             }
-        } else if searching && !cli.user && cli.db.is_none() && !is_running_as_root() {
+        } else if reading && !cli.user && cli.db.is_none() && !is_running_as_root() {
             // Searched in addition to the user's own index. It is optional, so a missing or
             // private system index is not an error as long as the user has an index.
-            match open_system_index_and_drop() {
+            let (opened, watcher) = open_system_index_and_drop(watch);
+            system_watcher = watcher;
+            match opened {
                 Ok(idx) => Some(Arc::new(idx)),
                 Err(e) => {
                     system_index_error = Some(e);
@@ -184,10 +206,6 @@ fn main() -> ExitCode {
         } else {
             if let Err(msg) = drop_privileges_permanently() {
                 eprintln!("flocate: {msg}");
-                return ExitCode::from(2);
-            }
-            if cli.system && cli.stats && !is_running_as_root() {
-                eprintln!("flocate: --stats with --system requires root privileges.");
                 return ExitCode::from(2);
             }
             if cli.system && cli.update && !is_running_as_root() {
@@ -223,7 +241,7 @@ fn main() -> ExitCode {
     }
 
     if cli.stats {
-        return run_stats(&cfg);
+        return run_stats(&cfg, &cli, system_index.as_deref(), system_index_error);
     }
 
     if cli.web || cli.web_if_enabled {
@@ -238,7 +256,7 @@ fn main() -> ExitCode {
             no_check: cli.no_check,
             is_system: cli.system,
         };
-        return match run_web_server(cfg, web_opts, system_index) {
+        return match run_web_server(cfg, web_opts, system_index, system_watcher) {
             Ok(()) => ExitCode::SUCCESS,
             Err(msg) => {
                 eprintln!("flocate: {msg}");
@@ -268,6 +286,18 @@ fn main() -> ExitCode {
         }
     };
     query.match_mode = match_mode;
+    let filters = cli.changed.as_deref().map_or(Ok(()), |v| query.filter.add_changed(v));
+    if let Err(msg) = filters.and_then(|()| cli.size.as_deref().map_or(Ok(()), |v| query.filter.add_size(v))) {
+        eprintln!("flocate: {msg}");
+        return ExitCode::from(2);
+    }
+    if let Some(name) = cli.sort.as_deref() {
+        let Some(sort) = SortOrder::from_name(name) else {
+            eprintln!("flocate: unknown order '{name}'. Available: best, changed or size.");
+            return ExitCode::from(2);
+        };
+        query.sort = sort;
+    }
     if let Some(ref g) = cli.grep {
         let trimmed = g.trim();
         if !trimmed.is_empty() {
@@ -288,7 +318,7 @@ fn main() -> ExitCode {
         Err(code) => return code,
     };
     if interactive {
-        run_interactive(&cfg, &cli, &query, set)
+        run_interactive(&cfg, &cli, &query, set, system_watcher)
     } else {
         run_search(&query, &cli, &set)
     }
@@ -361,6 +391,7 @@ fn run_interactive(
     cli: &Cli,
     base_query: &Query,
     set: IndexSet,
+    system_watcher: Option<SystemIndexWatcher>,
 ) -> ExitCode {
     let mut initial_input = cli
         .query
@@ -375,6 +406,14 @@ fn run_interactive(
         .collect::<Vec<_>>()
         .join(" ");
 
+    for (name, value) in [("changed", &cli.changed), ("size", &cli.size)] {
+        if let Some(value) = value {
+            if !initial_input.is_empty() {
+                initial_input.push(' ');
+            }
+            initial_input.push_str(&format!("{name}:{value}"));
+        }
+    }
     if let Some(ref g) = cli.grep {
         let trimmed = g.trim();
         if !trimmed.is_empty() {
@@ -393,6 +432,7 @@ fn run_interactive(
     let opts = TuiOptions {
         initial_input,
         initial_mode: base_query.match_mode,
+        initial_sort: base_query.sort,
         base_types: cli_only.type_filter,
         base_excludes: cli_only.excludes,
         base_dir: cli_only.dir_filter,
@@ -401,7 +441,7 @@ fn run_interactive(
         update_cfg: (!cli.system).then(|| cfg.clone()),
     };
 
-    match run_tui(Arc::new(set), opts) {
+    match run_tui(Arc::new(set), system_watcher, opts) {
         Ok(Some(path)) => match write_selected_path(&path, cli.print0) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
@@ -489,80 +529,89 @@ fn run_update(cfg: &RuntimeConfig, force_full: bool) -> ExitCode {
     }
 }
 
-fn run_stats(cfg: &RuntimeConfig) -> ExitCode {
-    let index = match IndexFile::open(&cfg.db_path) {
-        Ok(i) => i,
-        Err(e) => {
+fn run_stats(
+    cfg: &RuntimeConfig,
+    cli: &Cli,
+    system_index: Option<&IndexFile>,
+    system_index_error: Option<IndexError>,
+) -> ExitCode {
+    let own = (!cli.system).then(|| IndexFile::open(&cfg.db_path));
+    match &own {
+        Some(Ok(index)) => {
+            let title = if cfg.is_root { "System index" } else { "Personal index" };
+            print_index_stats(title, &cfg.db_path, index, None);
+            if let Some(cp) = &cfg.config_path {
+                println!("Config:      {}", cp.display());
+            }
+        }
+        Some(Err(e)) if system_index.is_some() => println!("Personal index: {e}"),
+        Some(Err(e)) => {
             eprintln!("flocate: {e}");
             return ExitCode::from(2);
         }
-    };
+        None => {}
+    }
+    if let Some(index) = system_index {
+        if own.is_some() {
+            println!();
+        }
+        // Totals that included hidden files would reveal how many there are.
+        let visible = (!is_running_as_root()).then(|| visible_dirs(index));
+        let title = if visible.is_some() { "System index (what you may see)" } else { "System index" };
+        print_index_stats(title, Path::new(SYSTEM_DB_PATH), index, visible.as_deref());
+    } else if let Some(e) = system_index_error.filter(|e| {
+        let private = matches!(e, IndexError::Io(e) if e.kind() == io::ErrorKind::PermissionDenied);
+        !private && !matches!(e, IndexError::NotFound(_))
+    }) {
+        eprintln!("flocate: ignoring the system index: {e}");
+    }
+    ExitCode::SUCCESS
+}
 
-    let h = index.header();
-    let mut dirs = 0u64;
-    let mut bins = 0u64;
-    let mut confs = 0u64;
-    let mut libs = 0u64;
-    let mut scripts = 0u64;
-    let mut docs = 0u64;
-    let mut code = 0u64;
-    let mut links = 0u64;
-
-    for e in index.entries() {
-        let tf = TypeFlags(e.type_flags);
-        if tf.contains(TypeFlags::DIR) {
-            dirs += 1;
-        }
-        if tf.contains(TypeFlags::BIN) {
-            bins += 1;
-        }
-        if tf.contains(TypeFlags::CONF) {
-            confs += 1;
-        }
-        if tf.contains(TypeFlags::LIB) {
-            libs += 1;
-        }
-        if tf.contains(TypeFlags::SCRIPT) {
-            scripts += 1;
-        }
-        if tf.contains(TypeFlags::DOC) {
-            docs += 1;
-        }
-        if tf.contains(TypeFlags::CODE) {
-            code += 1;
-        }
-        if tf.contains(TypeFlags::LINK) {
-            links += 1;
+/// Print a summary of `index`. With `visible`, only count directories and their entries for which it is
+/// true.
+fn print_index_stats(title: &str, path: &Path, index: &IndexFile, visible: Option<&[bool]>) {
+    let is_visible = |dir: usize| visible.is_none_or(|v| v.get(dir).copied().unwrap_or(false));
+    let types = [
+        ("dir", TypeFlags::DIR),
+        ("bin", TypeFlags::BIN),
+        ("conf", TypeFlags::CONF),
+        ("lib", TypeFlags::LIB),
+        ("script", TypeFlags::SCRIPT),
+        ("code", TypeFlags::CODE),
+        ("doc", TypeFlags::DOC),
+        ("link", TypeFlags::LINK),
+    ];
+    let mut per_type = [0u64; 8];
+    let mut entries = 0u64;
+    for e in index.entries().iter().filter(|e| is_visible(e.dir_id as usize)) {
+        entries += 1;
+        for (count, (_, flag)) in per_type.iter_mut().zip(types) {
+            *count += u64::from(TypeFlags(e.type_flags).contains(flag));
         }
     }
-
-    let roots_str: Vec<String> = index
+    let dirs: Vec<_> =
+        index.dirs().iter().enumerate().filter(|(d, _)| is_visible(*d)).map(|(_, dir)| dir).collect();
+    let uncertain = dirs.iter().filter(|d| (d.flags & DIR_FLAG_UNCERTAIN) != 0).count();
+    let roots: Vec<String> = index
         .roots()
         .into_iter()
+        .filter(|root| visible.is_none() || is_dir_chain_accessible_path(root))
         .map(sanitize_for_terminal)
         .collect();
+    let per_type: Vec<String> =
+        per_type.iter().zip(types).map(|(count, (name, _))| format!("{name}={count}")).collect();
 
-    let uncertain_dirs = index
-        .dirs()
-        .iter()
-        .filter(|d| (d.flags & DIR_FLAG_UNCERTAIN) != 0)
-        .count();
-
-    println!("Index file:  {}", cfg.db_path.display());
-    if let Some(ref cp) = cfg.config_path {
-        println!("Config:      {}", cp.display());
-    }
+    let h = index.header();
+    println!("{title}");
+    println!("Index file:  {}", path.display());
     println!("Size:        {}", format_bytes(h.file_len));
     println!("Created:     {}", format_timestamp_local(h.created_at));
     println!("Format:      v{} (rules_hash={:#018x})", h.version, h.rules_hash);
-    println!("Roots:       {}", roots_str.join(", "));
-    println!("Directories: {} (uncertain={uncertain_dirs})", h.dir_count);
-    println!("Entries:     {}", h.entry_count);
-    println!(
-        "Types:       dir={dirs} bin={bins} conf={confs} lib={libs} script={scripts} code={code} doc={docs} link={links}"
-    );
-
-    ExitCode::SUCCESS
+    println!("Roots:       {}", roots.join(", "));
+    println!("Directories: {} (uncertain={uncertain})", dirs.len());
+    println!("Entries:     {entries}");
+    println!("Types:       {}", per_type.join(" "));
 }
 
 fn run_search(query: &Query, cli: &Cli, set: &IndexSet) -> ExitCode {

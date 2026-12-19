@@ -1,7 +1,10 @@
 use std::collections::{HashMap, HashSet};
-use std::ffi::{CStr, CString};
+use std::ffi::{CStr, CString, OsStr};
+use std::fs::OpenOptions;
 use std::ops::Range;
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -322,8 +325,8 @@ fn scan_dir_recursive<'scope, 'a: 'scope>(
         || dir_meta.ctime_ns >= shared.scan_start_ns.saturating_sub(UNCERTAIN_WINDOW_NS);
 
     // Incremental fast-path: if directory metadata matches cached DirRecord and neither old nor
-    // current timestamps are UNCERTAIN, reuse cached file entries without calling readdir/statx
-    // on regular files — while still checking EVERY known subdirectory!
+    // current timestamps are UNCERTAIN, reuse the cached names without calling readdir. The
+    // files and subdirectories are still checked, since changes in them do not show in this directory.
     if !is_uncertain_now {
         if let Some(ref cache) = shared.old_cache {
             if let Some(&old_idx) = cache.dir_by_path.get(dir_path.as_slice()) {
@@ -377,6 +380,13 @@ fn reuse_cached_dir<'scope, 'a: 'scope>(
     let range = cache.entry_ranges[old_idx].clone();
     let old_entries = &cache.index.entries()[range];
 
+    let dir_fd = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(OsStr::from_bytes(&dir_path))
+        .ok();
+    let ignore_exec = shared.mount_filter.ignores_exec_mode(&dir_path);
+
     let mut entries = Vec::with_capacity(old_entries.len());
     let mut subdirs: Vec<(Vec<u8>, StatMeta, u8)> = Vec::new();
 
@@ -425,11 +435,31 @@ fn reuse_cached_dir<'scope, 'a: 'scope>(
                 is_dir: true,
             });
         } else {
+            // Writing to a file, or making it executable, does not change its directory.
+            let meta = dir_fd
+                .as_ref()
+                .and_then(|fd| stat_at_fd(fd.as_raw_fd(), &CString::new(name).ok()?));
+            let (type_flags, mtime_ns, size) = match meta {
+                Some(m) => {
+                    let is_symlink = (m.mode & libc::S_IFMT) == libc::S_IFLNK;
+                    let flags = classify_entry_with_rules(
+                        &dir_path,
+                        name,
+                        m.mode,
+                        false,
+                        is_symlink,
+                        ignore_exec,
+                        Some(shared.classify),
+                    );
+                    (flags.bits(), m.mtime_ns, m.size)
+                }
+                None => (old_e.type_flags, old_e.mtime_ns, old_e.size),
+            };
             entries.push(ScannedEntry {
                 name: name.to_vec(),
-                type_flags: old_e.type_flags,
-                mtime_ns: old_e.mtime_ns,
-                size: old_e.size,
+                type_flags,
+                mtime_ns,
+                size,
                 is_dir: false,
             });
         }

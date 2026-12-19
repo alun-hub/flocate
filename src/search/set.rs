@@ -4,9 +4,13 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use rayon::prelude::*;
+
+use crate::classify::TypeFlags;
 use crate::index::format::{EntryRecord, IndexFile};
-use crate::output::{exists_lstat, format_timestamp_local};
+use crate::output::{exists_lstat, file_times_and_size, format_timestamp_local};
 use crate::search::content::{ContentSearchHit, ContentSearchStats, search_content_in};
+use crate::search::filter::Detail;
 use crate::search::query::Query;
 use crate::search::ranker::{SearchContext, SearchHit, match_index, path_is_under, rank_hits};
 use crate::security::{VisibilityChecker, is_running_as_root, visible_dirs};
@@ -67,6 +71,19 @@ impl IndexSet {
     /// The same set with a new version of the user's own index.
     pub fn with_own(&self, own: Arc<IndexFile>) -> Self {
         Self::new(Some(own), self.shared.clone())
+    }
+
+    /// Like [`Self::with_own`], also for an own index that was removed.
+    pub fn replace_own(&self, own: Option<Arc<IndexFile>>) -> Self {
+        Self::new(own, self.shared.clone())
+    }
+
+    /// The same set with a new version of the system index.
+    pub fn with_system(&self, system: Arc<IndexFile>) -> Self {
+        if self.shared.is_none() && is_running_as_root() {
+            return self.with_own(system); // for root, the system index is the own one
+        }
+        Self::new(self.own.clone(), Some(system))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -155,8 +172,9 @@ impl IndexSet {
     }
 
     /// Unordered hits per index, after removing shared entries that are hidden from the user or
-    /// already covered by the own index. This must happen before anything is counted or cut off:
-    /// otherwise counts would reveal hidden files and hidden hits could crowd out visible ones.
+    /// already covered by the own index, and after applying `query.filter`. Hiding must happen before
+    /// anything is counted or cut off: otherwise counts would reveal hidden files and hidden hits could
+    /// crowd out visible ones.
     fn candidates(
         &self,
         query: &Query,
@@ -202,6 +220,12 @@ impl IndexSet {
             });
             result.shared = hits;
         }
+        // Only now, so that an entry of the own index hides its older copy whether it matches or not.
+        for (index, hits) in [(&self.own, &mut result.own), (&self.shared, &mut result.shared)] {
+            if let Some(index) = index {
+                apply_file_filter(index, hits, query, cancel)?;
+            }
+        }
         Some(result)
     }
 
@@ -218,7 +242,7 @@ impl IndexSet {
         let mut hits = found.own;
         hits.extend(found.shared);
         let total = hits.len();
-        rank_hits(&mut hits, top_k);
+        rank_hits(&mut hits, top_k, query.sort);
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             return None;
         }
@@ -236,8 +260,8 @@ impl IndexSet {
     ) -> Option<(Vec<ContentSearchHit>, ContentSearchStats)> {
         let mut found = self.candidates(query, ctx, cancel)?;
         // Files are read best-first, since reading stops after `max_results` matches.
-        rank_hits(&mut found.own, None);
-        rank_hits(&mut found.shared, None);
+        rank_hits(&mut found.own, None, query.sort);
+        rank_hits(&mut found.shared, None, query.sort);
         let mut hits = Vec::new();
         let mut stats = ContentSearchStats::default();
         for (index, candidates, enforce_visibility) in
@@ -257,13 +281,71 @@ impl IndexSet {
             stats.candidates_considered += part_stats.candidates_considered;
             stats.files_read += part_stats.files_read;
         }
-        hits.sort_unstable_by(|a, b| a.hit.cmp_rank(&b.hit));
+        hits.sort_unstable_by(|a, b| a.hit.cmp_rank(&b.hit, query.sort));
         if let Some(lim) = max_results {
             hits.truncate(lim);
         }
         stats.total_matches = hits.len();
         Some((hits, stats))
     }
+}
+
+/// Up to this many files are looked up on disk, which takes a moment. With more, the times and sizes from
+/// the last update of the index are used.
+const MAX_LIVE_LOOKUPS: usize = 100_000;
+
+/// Set `value` of all hits and remove those that `query.filter` excludes. The index does not know about
+/// files changed since its last update, so ask the disk. `None` if cancelled.
+fn apply_file_filter(
+    index: &IndexFile,
+    hits: &mut Vec<SearchHit>,
+    query: &Query,
+    cancel: Option<&AtomicBool>,
+) -> Option<()> {
+    let Some(detail) = query.detail() else {
+        return Some(());
+    };
+    let live = hits.len() <= MAX_LIVE_LOOKUPS;
+    let cancelled = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+    let kept: Vec<Vec<SearchHit>> = hits
+        .par_chunks(1024)
+        .map(|chunk| {
+            if cancelled() {
+                return Vec::new();
+            }
+            let mut path = Vec::with_capacity(256);
+            let mut kept = Vec::with_capacity(chunk.len());
+            for hit in chunk {
+                let Some(entry) = index.entries().get(hit.entry_idx as usize) else {
+                    continue;
+                };
+                let found = if live && index.full_path_into(entry, &mut path).is_some() {
+                    file_times_and_size(&path)
+                } else {
+                    None
+                };
+                let (changed, bytes) = found.unwrap_or((entry.mtime_ns, entry.size));
+                let is_dir = TypeFlags(entry.type_flags).contains(TypeFlags::DIR);
+                let size = if is_dir { -1 } else { i64::try_from(bytes).unwrap_or(i64::MAX) };
+                if query.filter.changed.is_some_and(|r| !r.contains(changed))
+                    || query.filter.size.is_some_and(|r| !r.contains(size))
+                {
+                    continue;
+                }
+                let value = match detail {
+                    Detail::Changed => changed,
+                    Detail::Size => size,
+                };
+                kept.push(SearchHit { value, ..*hit });
+            }
+            kept
+        })
+        .collect();
+    if cancelled() {
+        return None;
+    }
+    *hits = kept.concat();
+    Some(())
 }
 
 #[derive(Default)]
@@ -418,6 +500,62 @@ mod tests {
         assert_eq!(set.scope_label(), "personal + system index");
         // etc, home, me, other + zebra.conf, zebra-secret.txt + zebra.txt, zebra-new.txt
         assert_eq!(set.counts().entries, 8);
+    }
+
+    #[test]
+    fn filters_and_orders_use_the_files_on_disk_in_both_indexes() {
+        use crate::search::filter::SortOrder;
+
+        let tree = Tree::new("filter");
+        tree.write("sys/home/me/zebra.d/x", "");
+        let age = |rel: &str, days: u64| {
+            let at = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+            fs::File::options().append(true).open(tree.base.join(rel)).unwrap().set_modified(at).unwrap();
+        };
+        let (etc, home, other) =
+            ("sys/etc/zebra.conf", "sys/home/me/zebra.txt", "sys/home/other/zebra-secret.txt");
+        for rel in [etc, home, other] {
+            age(rel, 100);
+        }
+        let set = IndexSet::new(
+            Some(tree.index("own.floc", "sys/home/me")),
+            Some(tree.index("shared.floc", "sys")),
+        );
+        // Changed after both indexes were built.
+        tree.write(etc, &"needle\n".repeat(1000));
+        age(etc, 1);
+        age(home, 3);
+
+        assert_eq!(tree.paths(&set, "zebra.conf changed:2d"), (vec![etc.to_string()], 1));
+        assert_eq!(tree.paths(&set, "zebra changed:..50d"), (vec![other.to_string()], 1));
+        assert_eq!(tree.paths(&set, "zebra size:5K"), (vec![etc.to_string()], 1));
+        // The directory zebra.d has no size.
+        assert_eq!(tree.paths(&set, "zebra size:0").1, 3);
+
+        let ordered = |q: &str, sort, limit| {
+            let mut query = Query::parse_str(q);
+            query.sort = sort;
+            let ctx = SearchContext::current();
+            let hits: Vec<SearchHit> = if query.content_query.is_some() {
+                let (found, _) =
+                    set.search_content(&query, &ctx, None, limit, DEFAULT_MAX_GREP_FILE_SIZE).unwrap();
+                found.iter().map(|h| h.hit).collect()
+            } else {
+                set.search(&query, &ctx, None, limit).unwrap().0
+            };
+            hits.iter()
+                .map(|h| {
+                    let mut p = Vec::new();
+                    set.resolve(h, &mut p).unwrap();
+                    String::from_utf8(p).unwrap().strip_prefix(tree.base.to_str().unwrap()).unwrap()[1..].to_string()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ordered("zebra @doc", SortOrder::Changed, None), [home, other]);
+        assert_eq!(ordered("zebra size:0", SortOrder::Size, Some(1)), [etc]);
+        assert_eq!(ordered("zebra /needle", SortOrder::Changed, None), [etc, home, other]);
+        assert_eq!(ordered("zebra /needle", SortOrder::Changed, Some(1)), [etc]);
+        assert_eq!(ordered("zebra", SortOrder::Size, None).last().unwrap(), "sys/home/me/zebra.d");
     }
 
     #[test]

@@ -4,11 +4,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,10 +19,12 @@ use crate::index::format::{EntryRecord, IndexFile, ensure_safe_parent_dir};
 use crate::index::walker::{UpdateReason, update_index};
 use crate::output::{format_bytes, sanitize_for_terminal};
 use crate::search::content::DEFAULT_MAX_GREP_FILE_SIZE;
+use crate::search::filter::SortOrder;
 use crate::search::matcher::{MatchMode, highlight_positions};
 use crate::search::query::Query;
 use crate::search::ranker::{SearchContext, SearchHit};
 use crate::search::set::{HitVerifier, IndexSet};
+use crate::system_index::{Fingerprint, SystemIndexWatcher, fingerprint};
 use crate::tui::preview::{TextView, build_preview};
 
 const INDEX_HTML: &str = include_str!("index.html");
@@ -48,6 +50,10 @@ const LOGIN_HTML: &str = r#"<!doctype html>
   <script>
     let chosen = null;
     try { chosen = localStorage.getItem("flocate-theme"); } catch { /* storage is blocked */ }
+    // A link to a search keeps its part after #, which the browser does not send.
+    window.addEventListener("DOMContentLoaded", () => {
+      document.querySelector("form").action = "/auth" + location.hash;
+    });
     const dark = chosen ? chosen === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   </script>
@@ -94,8 +100,6 @@ const LOGIN_HTML: &str = r#"<!doctype html>
 </body>
 </html>"#;
 
-type IndexFingerprint = (u64, i64, i64, u64); // (inode, mtime_sec, mtime_nsec, file_len)
-
 #[derive(Clone, Debug)]
 pub struct WebServerOptions {
     pub bind: String,
@@ -106,9 +110,28 @@ pub struct WebServerOptions {
     pub is_system: bool,
 }
 
+/// Replaced indexes that are kept, since a page can show results from before an update.
+const KEPT_SETS: usize = 4;
+
 struct LoadedIndex {
     set: Arc<IndexSet>,
-    fingerprint: Option<IndexFingerprint>,
+    /// Of the user's own index.
+    fingerprint: Option<Fingerprint>,
+    /// Number of `set`. Ids of results are only valid together with it.
+    number: u64,
+    /// Earlier sets, the latest last.
+    earlier: Vec<(u64, Arc<IndexSet>)>,
+}
+
+impl LoadedIndex {
+    fn replace(&mut self, set: IndexSet) {
+        let old = std::mem::replace(&mut self.set, Arc::new(set));
+        self.earlier.push((self.number, old));
+        if self.earlier.len() > KEPT_SETS {
+            self.earlier.remove(0);
+        }
+        self.number += 1;
+    }
 }
 
 struct WebState {
@@ -116,9 +139,7 @@ struct WebState {
     opts: WebServerOptions,
     allowed_hosts: Vec<String>,
     loaded: RwLock<LoadedIndex>,
-    /// Opened once at startup: the privilege needed to open it has been dropped, so a newer system
-    /// index is only picked up after a restart.
-    shared: Option<Arc<IndexFile>>,
+    system_watcher: Mutex<Option<SystemIndexWatcher>>,
     auth_token: String,
 }
 
@@ -127,6 +148,7 @@ impl WebState {
         cfg: RuntimeConfig,
         opts: WebServerOptions,
         shared: Option<Arc<IndexFile>>,
+        system_watcher: Option<SystemIndexWatcher>,
         auth_token: String,
     ) -> Self {
         let (own, fingerprint) = if opts.is_system {
@@ -134,7 +156,7 @@ impl WebState {
         } else {
             load_index_with_fingerprint(&cfg.db_path)
         };
-        let set = Arc::new(IndexSet::new(own, shared.clone()));
+        let set = Arc::new(IndexSet::new(own, shared));
 
         let mut allowed_hosts = vec![
             "127.0.0.1".to_string(),
@@ -149,33 +171,67 @@ impl WebState {
             cfg,
             opts,
             allowed_hosts,
-            loaded: RwLock::new(LoadedIndex { set, fingerprint }),
-            shared,
+            loaded: RwLock::new(LoadedIndex { set, fingerprint, number: 1, earlier: Vec::new() }),
+            system_watcher: Mutex::new(system_watcher),
             auth_token,
         }
     }
 
-    /// Return the current indexes, hot-reloading transparently if the user's own `index.floc` was
-    /// atomically replaced. `None` if there is nothing to search.
-    fn current_set(&self) -> Option<Arc<IndexSet>> {
-        if !self.opts.is_system {
-            let cur_fp = file_fingerprint(&self.cfg.db_path);
-            let needs_reload = self.loaded.read().unwrap().fingerprint != cur_fp;
-            if needs_reload {
-                self.force_reload();
-            }
+    /// The indexes to search and their number, after loading those that have been replaced. `None` if
+    /// there is nothing to search.
+    fn current(&self) -> Option<(u64, Arc<IndexSet>)> {
+        self.reload_own(false);
+        // Held until the index is in use, so that a request never continues with the older one.
+        let mut watcher = self.system_watcher.lock().unwrap();
+        if let Some(system) = watcher.as_mut().and_then(SystemIndexWatcher::newer) {
+            let mut loaded = self.loaded.write().unwrap();
+            let set = loaded.set.with_system(Arc::new(system));
+            loaded.replace(set);
         }
-        let set = Arc::clone(&self.loaded.read().unwrap().set);
-        (!set.is_empty()).then_some(set)
+        drop(watcher);
+        let loaded = self.loaded.read().unwrap();
+        (!loaded.set.is_empty()).then(|| (loaded.number, Arc::clone(&loaded.set)))
     }
 
-    fn force_reload(&self) {
+    fn current_set(&self) -> Option<Arc<IndexSet>> {
+        self.current().map(|(_, set)| set)
+    }
+
+    /// The indexes that the results with the number in `index` came from. The same id can be another file
+    /// after an update, so the current ones must not be used instead.
+    fn set_of_request(
+        &self,
+        params: &HashMap<String, String>,
+    ) -> Result<Arc<IndexSet>, (&'static str, String)> {
+        let Some(number) = params.get("index").and_then(|v| v.parse::<u64>().ok()) else {
+            return Err(("400 Bad Request", r#"{"error":"Missing or invalid index number"}"#.to_string()));
+        };
+        let loaded = self.loaded.read().unwrap();
+        if loaded.number == number {
+            return Ok(Arc::clone(&loaded.set));
+        }
+        loaded.earlier.iter().find(|(n, _)| *n == number).map(|(_, set)| Arc::clone(set)).ok_or_else(|| {
+            ("410 Gone", r#"{"error":"The index has been updated. Search again."}"#.to_string())
+        })
+    }
+
+    /// Load the user's own index if its file has changed, or anyway if `force` is set.
+    fn reload_own(&self, force: bool) {
         if self.opts.is_system {
             return;
         }
+        let changed = |loaded: &LoadedIndex| force || loaded.fingerprint != file_fingerprint(&self.cfg.db_path);
+        if !changed(&self.loaded.read().unwrap()) {
+            return;
+        }
+        let mut loaded = self.loaded.write().unwrap();
+        if !changed(&loaded) {
+            return; // another request was faster
+        }
         let (own, fingerprint) = load_index_with_fingerprint(&self.cfg.db_path);
-        let set = Arc::new(IndexSet::new(own, self.shared.clone()));
-        *self.loaded.write().unwrap() = LoadedIndex { set, fingerprint };
+        let set = loaded.set.replace_own(own);
+        loaded.replace(set);
+        loaded.fingerprint = fingerprint;
     }
 
     fn is_host_allowed(&self, host_header: Option<&str>) -> bool {
@@ -278,14 +334,13 @@ fn is_loopback_bind(bind: &str) -> bool {
     trimmed.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-fn file_fingerprint(path: &PathBuf) -> Option<IndexFingerprint> {
-    let meta = fs::metadata(path).ok()?;
-    Some((meta.ino(), meta.mtime(), meta.mtime_nsec(), meta.len()))
+fn file_fingerprint(path: &PathBuf) -> Option<Fingerprint> {
+    Some(fingerprint(&fs::metadata(path).ok()?))
 }
 
 fn load_index_with_fingerprint(
     path: &PathBuf,
-) -> (Option<Arc<IndexFile>>, Option<IndexFingerprint>) {
+) -> (Option<Arc<IndexFile>>, Option<Fingerprint>) {
     let fp = file_fingerprint(path);
     match IndexFile::open(path) {
         Ok(idx) => (Some(Arc::new(idx)), fp),
@@ -298,6 +353,7 @@ pub fn run_web_server(
     cfg: RuntimeConfig,
     opts: WebServerOptions,
     shared: Option<Arc<IndexFile>>,
+    system_watcher: Option<SystemIndexWatcher>,
 ) -> Result<(), String> {
     if cfg.is_root {
         return Err(
@@ -336,7 +392,7 @@ pub fn run_web_server(
         }
     }
 
-    let state = Arc::new(WebState::new(cfg, opts, shared, auth_token));
+    let state = Arc::new(WebState::new(cfg, opts, shared, system_watcher, auth_token));
     let active_conns = Arc::new(AtomicUsize::new(0));
 
     struct ConnGuard(Arc<AtomicUsize>);
@@ -706,7 +762,7 @@ fn handle_api_stats(state: &WebState) -> String {
 }
 
 fn handle_api_search(state: &WebState, params: &HashMap<String, String>) -> String {
-    let Some(set) = state.current_set() else {
+    let Some((index_number, set)) = state.current() else {
         return r#"{"ready":false,"error":"No index found. Click Update index or run `flocate --update`."}"#.to_string();
     };
 
@@ -723,6 +779,10 @@ fn handle_api_search(state: &WebState, params: &HashMap<String, String>) -> Stri
     if let Some(mode) = MatchMode::from_name(mode_param) {
         query.match_mode = mode;
     }
+    if let Some(sort) = params.get("sort").and_then(|s| SortOrder::from_name(s)) {
+        query.sort = sort;
+    }
+    let problem_json = query.problem.as_deref().map_or("null".to_string(), json_str);
     if !type_param.is_empty() && !type_param.eq_ignore_ascii_case("all") {
         if let Some(tf) = TypeFlags::from_name(type_param) {
             query.type_filter = query.type_filter.union(tf);
@@ -730,7 +790,9 @@ fn handle_api_search(state: &WebState, params: &HashMap<String, String>) -> Stri
     }
 
     if query.is_empty() {
-        return r#"{"ready":true,"elapsed_ms":0,"total_matches":0,"is_grep":false,"hits":[]}"#.to_string();
+        return format!(
+            "{{\"ready\":true,\"elapsed_ms\":0,\"total_matches\":0,\"is_grep\":false,\"problem\":{problem_json},\"hits\":[]}}"
+        );
     }
 
     let ctx = SearchContext::current();
@@ -780,7 +842,7 @@ fn handle_api_search(state: &WebState, params: &HashMap<String, String>) -> Stri
     };
 
     format!(
-        "{{\"ready\":true,\"elapsed_ms\":{elapsed_ms:.2},\"total_matches\":{total_matches},\"files_scanned\":{scanned_field},\"limited\":{limited},\"is_grep\":{is_grep},\"hits\":[{}]}}",
+        "{{\"ready\":true,\"elapsed_ms\":{elapsed_ms:.2},\"total_matches\":{total_matches},\"files_scanned\":{scanned_field},\"limited\":{limited},\"index\":{index_number},\"is_grep\":{is_grep},\"problem\":{problem_json},\"hits\":[{}]}}",
         hits_json.join(",")
     )
 }
@@ -820,6 +882,7 @@ fn format_hit_json(
     let name_str = sanitize_for_terminal(name_bytes);
     let full_str = format!("{dir_str}{name_str}");
 
+    let detail_json = query.detail().map_or("null".to_string(), |d| json_str(&d.format(hit.value)));
     let marks = highlight_positions(name_bytes, &query.terms);
     let hl_indices: Vec<String> = byte_marks_to_utf16_indices(name_bytes, &marks)
         .into_iter()
@@ -832,7 +895,7 @@ fn format_hit_json(
     };
 
     format!(
-        "{{\"id\":{id},\"dir\":{},\"name\":{},\"path\":{},\"badge\":{},\"noise\":{noise},\"kind\":{},\"tier\":{tier},\"highlights\":[{}],\"line_no\":{line_no_json},\"snippet\":{snippet_json}}}",
+        "{{\"id\":{id},\"dir\":{},\"name\":{},\"path\":{},\"badge\":{},\"noise\":{noise},\"kind\":{},\"tier\":{tier},\"detail\":{detail_json},\"highlights\":[{}],\"line_no\":{line_no_json},\"snippet\":{snippet_json}}}",
         json_str(&dir_str),
         json_str(&name_str),
         json_str(&full_str),
@@ -874,8 +937,9 @@ fn handle_api_preview(
     state: &WebState,
     params: &HashMap<String, String>,
 ) -> (&'static str, String) {
-    let Some(set) = state.current_set() else {
-        return ("404 Not Found", r#"{"error":"Index not loaded"}"#.to_string());
+    let set = match state.set_of_request(params) {
+        Ok(set) => set,
+        Err(response) => return response,
     };
     let (type_flags, path_buf) = match resolve_requested_entry(&set, params) {
         Ok(found) => found,
@@ -935,8 +999,9 @@ fn handle_api_open(
             r#"{"error":"Opening a graphical editor as root is disabled."}"#.to_string(),
         );
     }
-    let Some(set) = state.current_set() else {
-        return ("404 Not Found", r#"{"error":"Index not loaded"}"#.to_string());
+    let set = match state.set_of_request(params) {
+        Ok(set) => set,
+        Err(response) => return response,
     };
     let (type_flags, path_buf) = match resolve_requested_entry(&set, params) {
         Ok(found) => found,
@@ -976,7 +1041,7 @@ fn handle_api_reindex(state: &WebState) -> (&'static str, String) {
     }
     match update_index(&state.cfg, false) {
         Ok(stats) => {
-            state.force_reload();
+            state.reload_own(true);
             let mode = match stats.reason {
                 UpdateReason::Incremental => "incremental",
                 _ => "full",
@@ -1155,6 +1220,7 @@ mod tests {
                 is_system: false,
             },
             None,
+            None,
             "test-secret-token".into(),
         );
         assert!(st.is_host_allowed(Some("127.0.0.1:7878")));
@@ -1176,6 +1242,7 @@ mod tests {
                 no_check: false,
                 is_system: false,
             },
+            None,
             None,
             "s3cr3t-token".into(),
         );
@@ -1246,10 +1313,11 @@ mod tests {
                 is_system: true,
             },
             Some(Arc::new(shared)),
+            None,
             "test-token".into(),
         );
         let res = handle_api_search(&st, &parse_query_params("q=zebra"));
-        let id = format!("id={}", encode_hit_id(SOURCE_SHARED, secret_id));
+        let id = format!("index=1&id={}", encode_hit_id(SOURCE_SHARED, secret_id));
         let (preview_code, _) = handle_api_preview(&st, &parse_query_params(&id));
         let (open_code, _) = handle_api_open(&st, &parse_query_params(&id));
         let (reindex_code, _) = handle_api_reindex(&st);
@@ -1278,7 +1346,8 @@ mod tests {
         )
         .unwrap();
 
-        let cfg = RuntimeConfig::resolve(Some(db.clone()), vec![root.clone()], Some(2));
+        let mut cfg = RuntimeConfig::resolve(Some(db.clone()), vec![root.clone()], Some(2));
+        cfg.is_root = false; // root may not open files
         let st = WebState::new(
             cfg,
             WebServerOptions {
@@ -1288,6 +1357,7 @@ mod tests {
                 no_check: false,
                 is_system: false,
             },
+            None,
             None,
             "test-token".into(),
         );
@@ -1314,7 +1384,7 @@ mod tests {
         assert!(grep_res.contains("\"line_no\":3"), "grep: {grep_res}");
 
         // Preview entry with focus line
-        let set = st.current_set().unwrap();
+        let (number, set) = st.current().unwrap();
         let idx = set.index(SOURCE_OWN).unwrap();
         let entry_id = idx
             .entries()
@@ -1323,7 +1393,7 @@ mod tests {
             .unwrap();
         let (pcode, pbody) = handle_api_preview(
             &st,
-            &parse_query_params(&format!("id={entry_id}&line=3&q=@conf+%2Flisten")),
+            &parse_query_params(&format!("index={number}&id={entry_id}&line=3&q=@conf+%2Flisten")),
         );
         assert_eq!(pcode, "200 OK");
         assert!(pbody.contains("\"first_line\":1,"), "preview: {pbody}");
@@ -1331,7 +1401,7 @@ mod tests {
         assert!(pbody.contains("listen 8080;"), "preview: {pbody}");
 
         // Open endpoint rejects missing id and directories, and opens regular files
-        let (mcode, _) = handle_api_open(&st, &parse_query_params(""));
+        let (mcode, _) = handle_api_open(&st, &parse_query_params("index=2"));
         assert_eq!(mcode, "400 Bad Request");
 
         let dir_id = idx
@@ -1339,12 +1409,13 @@ mod tests {
             .iter()
             .position(|e| idx.entry_name(e) == Some(b"nginx"))
             .unwrap();
-        let (dcode, dbody) = handle_api_open(&st, &parse_query_params(&format!("id={dir_id}")));
+        let (dcode, dbody) = handle_api_open(&st, &parse_query_params(&format!("index={number}&id={dir_id}")));
         assert_eq!(dcode, "400 Bad Request");
         assert!(dbody.contains("Only files"), "dir open: {dbody}");
 
         let mut open_cfg = RuntimeConfig::resolve(Some(db.clone()), vec![root.clone()], Some(2));
         open_cfg.editor.gui = Some("true".to_string());
+        open_cfg.is_root = false; // root may not open files
         let open_st = WebState::new(
             open_cfg,
             WebServerOptions {
@@ -1355,11 +1426,12 @@ mod tests {
                 is_system: false,
             },
             None,
+            None,
             "test-token".into(),
         );
         let (ocode, obody) = handle_api_open(
             &open_st,
-            &parse_query_params(&format!("id={entry_id}&line=3")),
+            &parse_query_params(&format!("index=1&id={entry_id}&line=3")),
         );
         assert_eq!(ocode, "200 OK", "open file: {obody}");
         assert!(obody.contains("\"ok\":true"), "open file: {obody}");
@@ -1392,6 +1464,7 @@ mod tests {
                 is_system: false,
             },
             None,
+            None,
         );
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("root"));
@@ -1415,11 +1488,11 @@ mod tests {
             no_check: false,
             is_system: false,
         };
-        let st = WebState::new(cfg, opts, None, "token".into());
+        let st = WebState::new(cfg, opts, None, None, "token".into());
         let set = st.current_set().unwrap();
         let idx = set.index(SOURCE_OWN).unwrap();
         let id = idx.entries().iter().position(|e| idx.entry_name(e) == Some(b"big.conf")).unwrap();
-        let get = |rest: &str| handle_api_preview(&st, &parse_query_params(&format!("id={id}{rest}"))).1;
+        let get = |rest: &str| handle_api_preview(&st, &parse_query_params(&format!("index=1&id={id}{rest}"))).1;
 
         let first = get("&q=big+%2Froot");
         assert!(first.contains("\"matches\":[7,1200,1990]") && first.contains("\"first_line\":1,"));
@@ -1436,6 +1509,44 @@ mod tests {
     }
 
     #[test]
+    fn results_still_refer_to_the_same_file_after_an_update() {
+        let base = std::env::temp_dir().join(format!("flocate-webids-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("root")).unwrap();
+        fs::write(base.join("root/m.txt"), "the right one\n").unwrap();
+        let cfg = RuntimeConfig::resolve(Some(base.join("i.floc")), vec![base.join("root")], Some(1));
+        crate::index::walker::build_full_index(&cfg).unwrap();
+        let opts = WebServerOptions {
+            bind: "127.0.0.1".into(),
+            port: 0,
+            open_browser: false,
+            no_check: false,
+            is_system: false,
+        };
+        let st = WebState::new(cfg.clone(), opts, None, None, "token".into());
+        let (number, set) = st.current().unwrap();
+        let idx = set.index(SOURCE_OWN).unwrap();
+        let id = idx.entries().iter().position(|e| idx.entry_name(e) == Some(b"m.txt")).unwrap();
+        let preview = || {
+            handle_api_preview(&st, &parse_query_params(&format!("index={number}&id={id}")))
+        };
+
+        // Another program updates the index, and the ids move.
+        for i in 0..KEPT_SETS {
+            fs::write(base.join(format!("root/a{i}.txt")), "a wrong one\n").unwrap();
+            crate::index::walker::build_full_index(&cfg).unwrap();
+            let search = handle_api_search(&st, &parse_query_params("q=m.txt&mode=exact"));
+            assert!(search.contains(&format!("\"index\":{}", number + 1 + i as u64)), "{search}");
+            assert!(preview().1.contains("the right one"));
+        }
+        fs::write(base.join("root/b.txt"), "").unwrap();
+        crate::index::walker::build_full_index(&cfg).unwrap();
+        st.current().unwrap();
+        assert_eq!(preview().0, "410 Gone");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn refuses_non_loopback_bind() {
         let mut cfg = RuntimeConfig::resolve(None, vec![], Some(2));
         cfg.is_root = false;
@@ -1448,6 +1559,7 @@ mod tests {
                 no_check: false,
                 is_system: false,
             },
+            None,
             None,
         );
         assert!(res.is_err());

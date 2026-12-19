@@ -10,6 +10,9 @@ complete -c flocate -l threads -d 'Number of parallel threads during indexing' -
 complete -c flocate -s t -l type -d 'Filter by file type (e.g. conf, bin, lib, dir — comma-separated)' -r
 complete -c flocate -s d -l dir -d 'Restrict search to a directory (absolute prefix or substring)' -r
 complete -c flocate -s m -l mode -d 'Match mode: exact (whole name), substring, fuzzy (letters in order, with gaps) or broad (also misspelled; default)' -r
+complete -c flocate -l changed -d 'Only files changed in a period, e.g. 7d (the last 7 days), today, 2026-12-01 or 2026-12-01..2026-12-24' -r
+complete -c flocate -l size -d 'Only files of a size, e.g. 100M (at least), ..10K (at most) or 1M..1G' -r
+complete -c flocate -l sort -d 'Order of the results: best (best match; default), changed (last changed first) or size (largest first)' -r
 complete -c flocate -s g -l grep -d 'Search text inside matching files (skips binaries, media, archives, and >2 MiB files)' -r
 complete -c flocate -l exclude -d 'Exclude paths or filenames containing this pattern' -r
 complete -c flocate -s n -l limit -d 'Maximum number of hits to show (default 25 in TTY, unlimited when piped)' -r

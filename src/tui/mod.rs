@@ -30,10 +30,12 @@ use crate::index::format::IndexFile;
 use crate::index::walker::{IndexStats, update_index};
 use crate::output::sanitize_for_terminal;
 use crate::search::content::{ContentMatch, DEFAULT_MAX_GREP_FILE_SIZE};
+use crate::search::filter::SortOrder;
 use crate::search::matcher::{MatchMode, highlight_positions};
 use crate::search::query::Query;
 use crate::search::ranker::{SearchContext, SearchHit};
 use crate::search::set::{HitVerifier, IndexSet};
+use crate::system_index::{SystemIndexWatcher, fingerprint};
 use crate::tui::preview::{PreviewData, TextView, build_preview};
 
 const TUI_TOP_K: usize = 500;
@@ -59,11 +61,15 @@ pub const TYPE_PILLS: &[(&str, TypeFlags)] = &[
     ("Code", TypeFlags::CODE),
 ];
 
+/// How often to look for an index that another program has updated.
+const LOOK_FOR_NEW_INDEX: Duration = Duration::from_secs(2);
+
 /// Configuration passed from CLI into interactive TUI mode.
 #[derive(Clone, Debug)]
 pub struct TuiOptions {
     pub initial_input: String,
     pub initial_mode: MatchMode,
+    pub initial_sort: SortOrder,
     pub base_types: TypeFlags,
     pub base_excludes: Vec<Vec<u8>>,
     pub base_dir: Option<Vec<u8>>,
@@ -103,6 +109,7 @@ pub struct TuiState {
     pub cursor_byte: usize,
     pub active_pill: usize,
     pub match_mode: MatchMode,
+    pub sort: SortOrder,
     pub has_submitted: bool,
     pub base_types: TypeFlags,
     pub base_excludes: Vec<Vec<u8>>,
@@ -161,6 +168,7 @@ impl TuiState {
             cursor_byte,
             active_pill,
             match_mode: opts.initial_mode,
+            sort: opts.initial_sort,
             has_submitted,
             base_types,
             base_excludes: opts.base_excludes.clone(),
@@ -213,6 +221,7 @@ impl TuiState {
     pub fn build_query(&self) -> Query {
         let mut q = Query::parse_str(&self.input);
         q.match_mode = self.match_mode;
+        q.sort = self.sort;
         q.type_filter = q
             .type_filter
             .union(self.base_types)
@@ -584,7 +593,11 @@ impl Drop for TtyTerminal {
 
 /// Launch interactive TUI rendered strictly on `/dev/tty`.
 /// Returns `Ok(Some(raw_path_bytes))` on Enter, `Ok(None)` on Esc/Ctrl+C.
-pub fn run_tui(mut set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, String> {
+pub fn run_tui(
+    mut set: Arc<IndexSet>,
+    mut system_watcher: Option<SystemIndexWatcher>,
+    opts: TuiOptions,
+) -> Result<Option<Vec<u8>>, String> {
     let mut tty = TtyTerminal::open()?;
     let mut state = TuiState::new(&opts);
 
@@ -681,6 +694,10 @@ pub fn run_tui(mut set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8
     // of the index until the next search is done.
     let mut latest_set = Arc::clone(&set);
     let mut index_update: Option<mpsc::Receiver<IndexUpdate>> = None;
+    let own_path = opts.update_cfg.as_ref().map(|cfg| cfg.db_path.clone());
+    let own_version = || std::fs::metadata(own_path.as_ref()?).ok().map(|m| fingerprint(&m));
+    let mut own_seen = own_version();
+    let mut last_look = Instant::now();
 
     let mut active_cancel = Arc::new(AtomicBool::new(false));
     if !state.is_landing_mode() {
@@ -714,7 +731,8 @@ pub fn run_tui(mut set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8
                         stats.elapsed_ms,
                         format_with_commas(stats.entry_count)
                     ));
-                    latest_set = Arc::new(set.with_own(own));
+                    own_seen = own_version();
+                    latest_set = Arc::new(latest_set.with_own(own));
                     if state.is_landing_mode() {
                         set = Arc::clone(&latest_set);
                     } else {
@@ -724,6 +742,24 @@ pub fn run_tui(mut set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8
                 Err(err) => {
                     state.status_notice = Some(format!("The index could not be updated: {err}"));
                 }
+            }
+        }
+        // Indexes updated by a timer or another program are used from the next search on. The results on
+        // the screen stay as they are, so that nothing moves while the user reads them.
+        if index_update.is_none() && last_look.elapsed() >= LOOK_FOR_NEW_INDEX {
+            last_look = Instant::now();
+            let own_now = own_version();
+            if own_now.is_some() && own_now != own_seen {
+                own_seen = own_now;
+                if let Some(Ok(own)) = own_path.as_deref().map(IndexFile::open) {
+                    latest_set = Arc::new(latest_set.with_own(Arc::new(own)));
+                }
+            }
+            if let Some(system) = system_watcher.as_mut().and_then(SystemIndexWatcher::newer) {
+                latest_set = Arc::new(latest_set.with_system(Arc::new(system)));
+            }
+            if state.is_landing_mode() {
+                set = Arc::clone(&latest_set);
             }
         }
         if !state.is_landing_mode() && (got_reply || state.preview_key.is_none()) {
@@ -997,6 +1033,11 @@ fn handle_key(state: &mut TuiState, key: KeyEvent) -> KeyOutcome {
         return match key.code {
             KeyCode::Char('c' | 'C') => KeyOutcome::CopyPath,
             KeyCode::Char('u' | 'U') => KeyOutcome::UpdateIndex,
+            KeyCode::Char('o' | 'O') => {
+                state.sort = state.sort.next();
+                state.list_state.select(None); // show the top of the new order
+                KeyOutcome::QueryChanged
+            }
             KeyCode::Char('n') | KeyCode::Char('N') => {
                 state.step_match(true);
                 KeyOutcome::None
@@ -1308,7 +1349,7 @@ fn draw_landing(frame: &mut Frame, state: &TuiState, set: &IndexSet) {
         Span::styled("  •  ", Style::default().fg(MUTED_UI_FG)),
         Span::styled("etc conf", Style::default().fg(Color::LightYellow)),
         Span::styled("  •  ", Style::default().fg(MUTED_UI_FG)),
-        Span::styled("@lib ssl", Style::default().fg(Color::LightCyan)),
+        Span::styled("@conf changed:7d", Style::default().fg(Color::LightCyan)),
         Span::styled("  •  ", Style::default().fg(MUTED_UI_FG)),
         Span::styled("@conf /listen 80", Style::default().fg(Color::LightGreen)),
     ]);
@@ -1601,8 +1642,14 @@ fn draw_mode_pills(frame: &mut Frame, area: Rect, state: &TuiState) {
         spans.push(Span::raw(" "));
     }
 
+    spans.push(Span::styled("  Sort: ", Style::default().fg(MUTED_UI_FG)));
+    let sort_style = match state.sort {
+        SortOrder::Best => Style::default().fg(Color::Gray),
+        _ => Style::default().fg(Color::Black).bg(Color::LightCyan).add_modifier(Modifier::BOLD),
+    };
+    spans.push(Span::styled(format!(" {} ", state.sort.label()), sort_style));
     spans.push(Span::styled(
-        " (F3/Ctrl+F: mode  Alt+E/S/F/B  Alt+↓/↑: jump tier  Ctrl+G: grep)",
+        " (Alt+O: sort  F3: mode  Ctrl+G: grep)",
         Style::default().fg(MUTED_UI_FG),
     ));
 
@@ -1646,6 +1693,15 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, set: &Index
                 badge_st = badge_st.bg(bg);
             }
             spans.push(Span::styled(format!("[{badge}] "), badge_st));
+
+            if let Some(detail) = state.active_query.detail() {
+                let text = format!("{:>w$}  ", detail.format(disp.hit.value), w = detail.width());
+                let mut style = Style::default().fg(Color::LightCyan);
+                if let Some(bg) = row_bg {
+                    style = style.bg(bg);
+                }
+                spans.push(Span::styled(text, style));
+            }
 
             let mut dir_style = if is_selected {
                 Style::default().fg(SELECTED_DIR_FG)
@@ -1916,6 +1972,11 @@ fn draw_footer(frame: &mut Frame, area: Rect, state: &TuiState) {
         frame.render_widget(p, area);
         return;
     }
+    if let Some(problem) = &state.active_query.problem {
+        let p = Paragraph::new(format!(" {problem}")).style(Style::default().fg(Color::LightYellow));
+        frame.render_widget(p, area);
+        return;
+    }
     if state.updating_index {
         let p = Paragraph::new(format!(" {UPDATING_INDEX}")).style(Style::default().fg(Color::LightYellow));
         frame.render_widget(p, area);
@@ -2058,6 +2119,7 @@ mod tests {
         let opts = TuiOptions {
             initial_input: String::new(),
             initial_mode: MatchMode::Typo,
+            initial_sort: SortOrder::Best,
             base_types: TypeFlags::NONE,
             base_excludes: vec![],
             base_dir: None,
@@ -2087,6 +2149,7 @@ mod tests {
         let opts = TuiOptions {
             initial_input: "ngnix".to_string(),
             initial_mode: MatchMode::Typo,
+            initial_sort: SortOrder::Best,
             base_types: TypeFlags::CONF,
             base_excludes: vec![b"bak".to_vec()],
             base_dir: Some(b"/etc".to_vec()),
@@ -2152,6 +2215,7 @@ mod tests {
         let mut st = TuiState::new(&TuiOptions {
             initial_input: "x /root".to_string(),
             initial_mode: MatchMode::Typo,
+            initial_sort: SortOrder::Best,
             base_types: TypeFlags::NONE,
             base_excludes: vec![],
             base_dir: None,
@@ -2164,7 +2228,7 @@ mod tests {
         st.show_text(TextView::load(path.as_os_str().as_bytes(), Some("root")), Some(2));
         std::fs::remove_file(&path).unwrap();
         st.hits = vec![DisplayHit {
-            hit: SearchHit { source: 0, entry_idx: 0, score: 0, kind: MatchKind::Exact },
+            hit: SearchHit { source: 0, entry_idx: 0, score: 0, kind: MatchKind::Exact, value: 0 },
             content: None,
         }];
 
@@ -2227,6 +2291,7 @@ mod tests {
         let mut st = TuiState::new(&TuiOptions {
             initial_input: "x".to_string(),
             initial_mode: MatchMode::Typo,
+            initial_sort: SortOrder::Best,
             base_types: TypeFlags::NONE,
             base_excludes: vec![],
             base_dir: None,
@@ -2257,6 +2322,7 @@ mod tests {
         let opts = TuiOptions {
             initial_input: String::new(),
             initial_mode: MatchMode::Typo,
+            initial_sort: SortOrder::Best,
             base_types: TypeFlags::NONE,
             base_excludes: vec![],
             base_dir: None,
@@ -2271,6 +2337,7 @@ mod tests {
                 score,
                 kind,
                 source: 0,
+                value: 0,
             },
             content: None,
         };

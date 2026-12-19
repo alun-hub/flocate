@@ -5,6 +5,7 @@ use rayon::prelude::*;
 
 use crate::classify::TypeFlags;
 use crate::index::format::{EntryRecord, IndexFile, NO_PARENT};
+use crate::search::filter::SortOrder;
 use crate::search::matcher::{MatchKind, match_term_with_mode, passes_prefilter_mode};
 use crate::search::query::Query;
 
@@ -16,14 +17,19 @@ pub struct SearchHit {
     pub kind: MatchKind,
     /// Which index of an `IndexSet` the entry belongs to (`SOURCE_OWN` or `SOURCE_SHARED`).
     pub source: u8,
+    /// Time of change or size, if the query is about it (see `Query::detail`). Otherwise 0.
+    pub value: i64,
 }
 
 impl SearchHit {
-    /// Best score first, then deterministic by index and entry.
-    pub fn cmp_rank(&self, other: &Self) -> std::cmp::Ordering {
-        other
-            .score
-            .cmp(&self.score)
+    /// In the chosen order, then best score first, then deterministic by index and entry.
+    pub fn cmp_rank(&self, other: &Self, sort: SortOrder) -> std::cmp::Ordering {
+        let by_value = match sort {
+            SortOrder::Best => std::cmp::Ordering::Equal,
+            SortOrder::Changed | SortOrder::Size => other.value.cmp(&self.value),
+        };
+        by_value
+            .then_with(|| other.score.cmp(&self.score))
             .then_with(|| self.source.cmp(&other.source))
             .then_with(|| self.entry_idx.cmp(&other.entry_idx))
     }
@@ -85,7 +91,7 @@ pub fn search_index_cancellable(
     top_k: Option<usize>,
 ) -> Option<(Vec<SearchHit>, SearchStats)> {
     let (mut hits, stats) = match_index(index, query, ctx, cancel)?;
-    rank_hits(&mut hits, top_k);
+    rank_hits(&mut hits, top_k, query.sort);
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
         return None;
     }
@@ -93,19 +99,20 @@ pub fn search_index_cancellable(
 }
 
 /// Sort `hits` best-first, keeping only the best `top_k` if given.
-pub(crate) fn rank_hits(hits: &mut Vec<SearchHit>, top_k: Option<usize>) {
+pub(crate) fn rank_hits(hits: &mut Vec<SearchHit>, top_k: Option<usize>, sort: SortOrder) {
     // If fewer hits are needed than total matches, partition first in O(N).
     if let Some(k) = top_k {
         if k > 0 && hits.len() > k {
-            hits.select_nth_unstable_by(k, SearchHit::cmp_rank);
+            hits.select_nth_unstable_by(k, |a, b| a.cmp_rank(b, sort));
             hits.truncate(k);
         }
     }
     // Deterministic sort: highest score first, then entry_idx ascending.
-    hits.par_sort_unstable_by(SearchHit::cmp_rank);
+    hits.par_sort_unstable_by(|a, b| a.cmp_rank(b, sort));
 }
 
-/// Find and score all matches in `index`, in no particular order.
+/// Find and score all matches in `index`, in no particular order. Does not apply `query.filter`, which
+/// needs the files on disk: `IndexSet` does that.
 pub(crate) fn match_index(
     index: &IndexFile,
     query: &Query,
@@ -343,6 +350,7 @@ pub(crate) fn match_index(
                     score: final_score,
                     kind: hit_kind,
                     source: 0,
+                    value: 0,
                 });
             }
 

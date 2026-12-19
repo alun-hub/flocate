@@ -1,6 +1,6 @@
 # Shared System Index Architecture & Security Model
 
-**Updated:** 2026-12-18 22:45
+**Updated:** 2026-12-19 12:00
 
 This document summarizes the security trade-offs and implementation for sharing a root-built
 system index (`/var/cache/flocate/index.floc`) with unprivileged local users.
@@ -27,7 +27,7 @@ directory permissions and enumerate every filename on the host simply by reading
 4. **No `--no-check` bypass:** Visibility checks are mandatory for every entry from the shared
    index when searched by a non-root user, regardless of `--no-check`.
 5. **No indirect leakage:** Hidden entries are removed before matches are counted, cut off or read,
-   so result counts do not reveal them.
+   so result counts do not reveal them. `--stats` only counts what the user may see.
 
 ---
 
@@ -41,11 +41,26 @@ directory permissions and enumerate every filename on the host simply by reading
 
 ### Why Approach B?
 - Mirrors the battle-tested `plocate` / `mlocate` design on Linux.
-- The elevated group (`flocate`) is held **only** across a single `open("/var/cache/flocate/index.floc", O_RDONLY | O_NOFOLLOW | O_CLOEXEC)` call at startup.
+- In the process that searches, the elevated group (`flocate`) is held **only** across a single `open("/var/cache/flocate/index.floc", O_RDONLY | O_NOFOLLOW | O_CLOEXEC)` call at startup.
 - Immediately after `open()`, `flocate` calls `setresgid(rgid, rgid, rgid)` permanently dropping
   group `flocate` before parsing `config.toml`, reading files for `--grep` or preview, or printing output.
+- The Web UI and the TUI keep running, and must notice when root has replaced the index. See the helper below.
 - Because the user process never retains `egid == flocate`, `/proc/self/mem`, preview reads, and
   content grep are strictly bounded by the kernel's normal discretionary access checks.
+
+### The helper of long-running programs
+
+Before dropping the group, the Web UI and the TUI `fork` a small process that keeps it
+(`src/system_index.rs`). One-shot searches do not.
+
+- It only makes system calls in a loop: wait for a byte on a private `SOCK_SEQPACKET` socket pair, `open` the same
+  hardcoded path with the same flags, and hand over the descriptor (`SCM_RIGHTS`). It reads neither the index,
+  configuration, arguments, environment nor anything else from the user, and ignores the value of the byte.
+- The socket is `O_CLOEXEC`, so editors and other child processes do not get it. Like the main process, the helper is not
+  dumpable, so the user cannot attach to it or take its descriptors through `/proc` or `pidfd_getfd(2)`.
+- A program that did get the socket would only get what the main process has already mapped: the index.
+- It exits when the main process does. If it cannot be started or is killed, the program keeps the index it has.
+- The new index is validated and filtered exactly like the first one.
 
 *Note on residual risk of Approach B:* While the index file descriptor is mapped in the process's
 address space, a user with `ptrace` disabled (`PR_SET_DUMPABLE=0`, set automatically by Linux for
