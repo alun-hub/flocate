@@ -780,6 +780,36 @@ mod tests {
         QueryTerm::new(s.to_string(), s.contains(' '))
     }
 
+    /// The examples in the manual page and the README.
+    #[test]
+    fn documented_match_mode_examples_hold() {
+        use MatchMode::*;
+        // (query, name, strictest mode that finds it)
+        for (query, name, mode) in [
+            ("nginx", "nginx", Some(Exact)),
+            ("nginx", "nginx.conf", Some(Exact)),
+            ("nginx", "my_nginx.txt", Some(Substring)),
+            ("minfil", "Min Fil.pdf", Some(Fuzzy)),
+            ("mcf", "MyConfigFile.rs", Some(Fuzzy)),
+            ("ngnix", "nginx.conf", Some(Typo)),
+            ("documnt", "Document 2026.pdf", Some(Fuzzy)), // a left-out letter is a gap
+            ("dokument", "Document 2026.pdf", Some(Typo)),
+            // Wrong, extra and swapped letters; one error in 4-6 letters, two in longer words.
+            ("nginz", "nginx", Some(Typo)),
+            ("nginxx", "nginx", Some(Typo)),
+            ("ngniz", "nginx", None),
+            ("dokumnt", "document", Some(Typo)),
+            ("ect", "etc", None),
+        ] {
+            let term = QueryTerm::new(query.to_string(), false);
+            let found = MatchMode::ALL
+                .iter()
+                .copied()
+                .find(|&m| match_term_with_mode(&term, name.as_bytes(), m).is_some());
+            assert_eq!(found, mode, "{query} -> {name}");
+        }
+    }
+
     #[test]
     fn typo_transposition_on_subword() {
         let t = term("ngnix");

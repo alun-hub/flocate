@@ -9,7 +9,7 @@ complete -c flocate -l db -d 'Path to index file' -r -F
 complete -c flocate -l threads -d 'Number of parallel threads during indexing' -r
 complete -c flocate -s t -l type -d 'Filter by file type (e.g. conf, bin, lib, dir — comma-separated)' -r
 complete -c flocate -s d -l dir -d 'Restrict search to a directory (absolute prefix or substring)' -r
-complete -c flocate -s m -l mode -d 'Match level: exact, substring, fuzzy, or typo/broad (default: broad)' -r
+complete -c flocate -s m -l mode -d 'Match mode: exact (whole name), substring, fuzzy (letters in order, with gaps) or broad (also misspelled; default)' -r
 complete -c flocate -s g -l grep -d 'Search text inside matching files (skips binaries, media, archives, and >2 MiB files)' -r
 complete -c flocate -l exclude -d 'Exclude paths or filenames containing this pattern' -r
 complete -c flocate -s n -l limit -d 'Maximum number of hits to show (default 25 in TTY, unlimited when piped)' -r

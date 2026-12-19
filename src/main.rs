@@ -81,7 +81,7 @@ struct Cli {
     #[arg(short = 'd', long = "dir", value_name = "DIR")]
     dir: Option<String>,
 
-    /// Match level: exact, substring, fuzzy, or typo/broad (default: broad)
+    /// Match mode: exact (whole name), substring, fuzzy (letters in order, with gaps) or broad (also misspelled; default)
     #[arg(short = 'm', long = "mode", value_name = "MODE")]
     mode: Option<String>,
 

@@ -716,10 +716,10 @@
 
         <div class="pill-group" id="mode-pills" role="group" aria-label="Match level">
           <span class="pill-label">Mode:</span>
-          <button type="button" class="pill mode-pill" data-mode="exact">E:Exact</button>
-          <button type="button" class="pill mode-pill" data-mode="substring">S:Substring</button>
-          <button type="button" class="pill mode-pill" data-mode="fuzzy">F:Fuzzy</button>
-          <button type="button" class="pill mode-pill active" data-mode="typo">B:Broad</button>
+          <button type="button" class="pill mode-pill" data-mode="exact" title="The whole name, with or without its extension">E:Exact</button>
+          <button type="button" class="pill mode-pill" data-mode="substring" title="The query anywhere in the name, without gaps">S:Substring</button>
+          <button type="button" class="pill mode-pill" data-mode="fuzzy" title="All letters in order, with gaps: minfil finds Min Fil.pdf">F:Fuzzy</button>
+          <button type="button" class="pill mode-pill active" data-mode="typo" title="Also misspelled words: ngnix finds nginx.conf">B:Broad</button>
         </div>
 
         <div class="pill-group">

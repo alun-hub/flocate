@@ -35,7 +35,7 @@
 
 - **Standalone binary & zero-copy index (`index.floc`)**: Compact `mmap`-backed binary format storing raw Linux path bytes, file type bitmasks, directory noise levels, and metadata for incremental updates.
 - **Forgiving search & smart ranking**:
-  - Subword Damerau-Levenshtein typo tolerance (`ngnix` → `nginx.conf`, `documnt` → `Document 2026.pdf`).
+  - Subword Damerau-Levenshtein typo tolerance (`ngnix` → `nginx.conf`, `dokument` → `Document 2026.pdf`).
   - Case-insensitive with CamelCase word boundaries (`mcf` → `MyConfigFile.rs`).
   - Seamless spaces handling (`minfil` → `Min Fil.pdf`, `"min fil"` for phrase matching).
   - Multi-term matching across directories + filenames (`etc ngnix conf`).
@@ -120,6 +120,35 @@ flocate --stats                  # Show index statistics and type breakdown
 ```
 
 A search covers everything you may see: your own index (by default `$HOME`) and, if root has built one, the shared system index, without duplicates. Entries in directories you cannot list are never shown. Use `--user` or `--system` to search only one of them.
+
+---
+
+## Match Modes
+
+The match mode decides how much a file name may differ from what you type. Each mode also finds everything that the modes above it find. Upper and lower case are treated alike.
+
+| Mode | Finds | Example |
+|---|---|---|
+| **Exact** | the whole name, with or without its extension | `nginx` → `nginx`, `nginx.conf` |
+| **Substring** | the query anywhere in the name, without gaps | `nginx` → `my_nginx.txt` |
+| **Fuzzy** | all letters in the same order, with other characters between them | `minfil` → `Min Fil.pdf`, `mcf` → `MyConfigFile.rs` |
+| **Broad** (default) | also misspelled words: wrong, extra or swapped letters | `ngnix` → `nginx.conf`, `dokument` → `Document 2026.pdf` |
+
+**Fuzzy or Broad?** Fuzzy lets you *leave out* characters of the name. Broad also accepts *wrong* ones: one error in words of 4–6 letters, two in longer words, and none in shorter words.
+
+Better matches are always shown first, so a stricter mode mainly shortens the list. Choose the mode with `-m`, or with `F3` and `Alt+E`/`S`/`F`/`B` in the TUI and Web UI.
+
+### Other terms
+
+| Term | Meaning |
+|---|---|
+| Content search, grep | Searches for text inside files (`/text` or `-g`). The other words decide which files are read. |
+| Index | The file with names and metadata that searches use. New files are found after the next update. |
+| Personal / system index | The index of your own files, and the one root builds of the whole computer for all users. |
+| Match tier | Results that match equally well: Exact, Prefix (the name starts with the query), Substring, Fuzzy, Typo. `Alt+↓`/`Alt+↑` jump between them. |
+| Noise | Directories with copies or generated files, such as `node_modules` and container storage. They are ranked lower. |
+| Phrase | Words in quotation marks, which must stand together: `"min fil"`. |
+| Type | Kind of file, e.g. `@conf` for configuration. `man flocate` explains all types. |
 
 ---
 

@@ -24,8 +24,8 @@ _flocate() {
 '*--type=[Filter by file type (e.g. conf, bin, lib, dir — comma-separated)]:TYPES:_default' \
 '-d+[Restrict search to a directory (absolute prefix or substring)]:DIR:_default' \
 '--dir=[Restrict search to a directory (absolute prefix or substring)]:DIR:_default' \
-'-m+[Match level\: exact, substring, fuzzy, or typo/broad (default\: broad)]:MODE:_default' \
-'--mode=[Match level\: exact, substring, fuzzy, or typo/broad (default\: broad)]:MODE:_default' \
+'-m+[Match mode\: exact (whole name), substring, fuzzy (letters in order, with gaps) or broad (also misspelled; default)]:MODE:_default' \
+'--mode=[Match mode\: exact (whole name), substring, fuzzy (letters in order, with gaps) or broad (also misspelled; default)]:MODE:_default' \
 '-g+[Search text inside matching files (skips binaries, media, archives, and >2 MiB files)]:TEXT:_default' \
 '--grep=[Search text inside matching files (skips binaries, media, archives, and >2 MiB files)]:TEXT:_default' \
 '*--exclude=[Exclude paths or filenames containing this pattern]:PATTERN:_default' \

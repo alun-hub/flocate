@@ -91,17 +91,12 @@ Filter results by file type (comma-separated or repeatable):
 Restrict results to paths under an absolute directory prefix or containing a directory substring.
 .TP
 .BI \-m ", " \-\-mode " MODE"
-Set maximum match fuzziness:
-.B exact
-(exact filename or stem),
-.B substring
-(exact + prefix + substring),
-.B fuzzy
-(+ compact subsequence), or
-.B typo
-/
-.B broad
-(default, includes subword typo tolerance).
+Set how loosely names may match:
+.BR exact ", " substring ", " fuzzy " or " broad
+(default, also called
+.BR typo ).
+See
+.BR "MATCH MODES" .
 .TP
 .BI \-g ", " \-\-grep " TEXT"
 Search text inside matching files using SIMD-accelerated parallel scanning. Automatically skips directories, symlinks, compiled binaries, libraries, archives, media, and files larger than 2 MiB, scanning clean directories before noisy directories.
@@ -188,6 +183,119 @@ switches to index-guided content grep inside matched text files (e.g.
 .BI """" phrase """"
 Quoted arguments containing spaces match as a phrase (e.g.
 .BR "flocate ""my file""" ).
+.SH MATCH MODES
+.nh
+The match mode decides how much a file name may differ from the query. Each mode also finds everything that the modes before it find. Upper and lower case are treated alike.
+.TP
+.B Exact
+The whole name, with or without its last extension:
+.B nginx
+finds
+.I nginx
+and
+.IR nginx.conf .
+.TP
+.B Substring
+The query occurs anywhere in the name, without gaps:
+.B nginx
+also finds
+.IR my_nginx.txt .
+.TP
+.B Fuzzy
+All letters of the query occur in the name
+.IR "in the same order" ,
+but other characters may stand between them. Use it to skip spaces and parts of words:
+.B minfil
+finds
+.IR "Min Fil.pdf" ,
+and the initials
+.B mcf
+find
+.IR MyConfigFile.rs .
+Names where the letters are spread too far apart are left out. Queries of two or three letters only match initials or across separators such as spaces, dots and dashes.
+.TP
+.B Broad
+The query may also be
+.IR misspelled :
+letters may be wrong, extra, or swapped with the next one.
+.B ngnix
+finds
+.IR nginx.conf ,
+and
+.B dokument
+finds
+.IR "Document 2026.pdf" .
+One such error is allowed in words of 4 to 6 letters and two in longer words, but none in shorter words. This is the default.
+.PP
+The difference between Fuzzy and Broad is that Fuzzy lets you
+.I leave out
+characters of the name, while Broad also accepts
+.I wrong
+ones. If Broad shows too many irrelevant files, choose a stricter mode. Better matches are always shown first, so a stricter mode mainly shortens the list.
+.SH TERMS
+.TP
+.B Content search, grep
+Searching for text inside files instead of in their names. The other words of the query decide which files are read.
+.TP
+.B Index
+The file with the names and metadata that searches use, so that the disk does not have to be read. New files are found after the next update.
+.TP
+.B Landing view
+The first screen of the TUI and the Web UI, with only a search field.
+.TP
+.B Match tier
+A group of results that match equally well: Exact, Prefix (the name starts with the query), Substring, Fuzzy and Typo. Results are ordered roughly by tier, and Alt+Up and Alt+Down jump between them.
+.TP
+.B Noise
+Directories with copies or generated files, which are ranked lower. See
+.BR RANKING .
+.TP
+.B Personal index, system index
+The index of your own files, and the index of the whole computer that root builds for all users. See
+.BR "WHAT IS SEARCHED" .
+.TP
+.B Phrase
+Words in quotation marks, which must stand together in this order.
+.TP
+.B Root
+Either the administrator account, or, in
+.B \-\-root
+and
+.BR "roots" " in"
+.IR config.toml ,
+a directory where indexing starts.
+.TP
+.B TUI, Web UI
+The interactive interface in the terminal, and the one in the browser.
+.TP
+.B Type
+What kind of file it is, judged by its extension, its directory and whether it is executable:
+.B dir
+(directory),
+.B link
+(symbolic link),
+.B bin
+(executable),
+.B conf
+(configuration, including extensionless files in
+.I /etc
+and
+.IR ~/.config ),
+.B lib
+(library),
+.B script
+(e.g. shell and Python),
+.B log
+(log file),
+.B code
+(source code),
+.B doc
+(documents and text),
+.B archive
+(e.g. tar, zip and rpm) and
+.B media
+(images, sound and video).
+.hy
 .SH TUI KEYBINDINGS
 .TP
 .B Enter
@@ -203,7 +311,8 @@ Navigate result list.
 Switch file type filter pill.
 .TP
 .B F3 / Ctrl+F / Alt+E / Alt+S / Alt+F / Alt+B
-Cycle or jump directly to match fuzziness mode (Exact, Substring, Fuzzy, Broad).
+Cycle through or choose the match mode: Exact, Substring, Fuzzy or Broad (see
+.BR "MATCH MODES" ).
 .TP
 .B Alt+Down / Alt+Up / Ctrl+Down / Ctrl+Up / F4
 Jump selection directly to the next or previous match tier (Exact -> Prefix -> Substring -> Fuzzy -> Typo).
