@@ -5,7 +5,7 @@
 %global __brp_mangle_shebangs_exclude_from ^/usr/src/debug/
 
 Name:           flocate
-Version:        0.62
+Version:        0.63
 Release:        1%{?dist}
 Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
 
@@ -104,6 +104,10 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %{_userunitdir}/flocate-web.service
 
 %changelog
+* Sat Dec 19 2026 alun <alun@localhost> - 0.63-1
+- Release 0.63: Rank files in /etc and the command directories higher
+- Rank container storage, build chroots, package stores and translations lower
+
 * Sat Dec 19 2026 alun <alun@localhost> - 0.62-1
 - Release 0.62: Scroll the TUI preview and step through all matches in a file
 - Explain why the Web UI refuses to run as root
