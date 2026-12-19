@@ -5,7 +5,7 @@
 %global __brp_mangle_shebangs_exclude_from ^/usr/src/debug/
 
 Name:           flocate
-Version:        0.64
+Version:        0.65
 Release:        1%{?dist}
 Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
 
@@ -104,6 +104,11 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %{_userunitdir}/flocate-web.service
 
 %changelog
+* Sat Dec 19 2026 alun <alun@localhost> - 0.65-1
+- Release 0.65: Copy the selected path and update the index from the TUI
+- Light and dark mode in the Web UI
+- Show tabs in lines found by a content search as spaces
+
 * Sat Dec 19 2026 alun <alun@localhost> - 0.64-1
 - Release 0.64: New design of the Web UI, with its fonts included
 - Step through all matches in a file in the Web UI, and show whole files
