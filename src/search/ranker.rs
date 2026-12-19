@@ -167,6 +167,11 @@ pub(crate) fn match_index(
         })
         .collect();
 
+    // Directories that hold the system's own configuration and commands.
+    let dir_central_bonus: Vec<i32> = (0..num_dirs)
+        .map(|d| index.dir_path(d as u32).map_or(0, central_dir_bonus))
+        .collect();
+
     // 3. Precompute per-term directory match scores (inherited by all descendant dirs!).
     //    Only needed when there are >= 2 positive terms (since for 1 term, the single term
     //    MUST match the filename).
@@ -328,7 +333,8 @@ pub(crate) fn match_index(
                     entry,
                     dirs[dir_id].path_len as usize,
                     dirs[dir_id].noise_level,
-                    dir_context_bonus[dir_id],
+                    dir_context_bonus[dir_id]
+                        + scale_central_bonus(dir_central_bonus[dir_id], hit_kind),
                     ctx.now_ns,
                 );
 
@@ -367,6 +373,34 @@ pub(crate) fn match_index(
             total_matches,
         },
     ))
+}
+
+/// Bonus for files directly in the central system directories, and less for those in direct
+/// subdirectories of `/etc` such as `/etc/ssh`. Together with the rules for noisy directories this
+/// lets `sudo` find `/etc/sudoers` among thousands of files whose names also start with `sudo`.
+fn central_dir_bonus(dir: &[u8]) -> i32 {
+    match dir {
+        b"/etc" => 1_500, // `host` -> `/etc/hosts` beats `host.c` elsewhere, but not a file named `host`
+        b"/usr/bin" | b"/usr/sbin" | b"/bin" | b"/sbin" | b"/usr/local/bin" | b"/usr/local/sbin" => 500,
+        _ => match dir.strip_prefix(b"/etc/") {
+            Some(b"alternatives") => 0, // only links to commands
+            Some(rest) if !rest.contains(&b'/') => 500,
+            _ => 0,
+        },
+    }
+}
+
+/// The full bonus only applies where the query is the start of the name, which is where many other files
+/// compete. Files with exactly the right name are found anyway and should not be pushed down, and a weak
+/// match in a central directory must not beat a clearly better one elsewhere.
+#[inline]
+fn scale_central_bonus(bonus: i32, kind: MatchKind) -> i32 {
+    match kind {
+        MatchKind::Exact | MatchKind::ExactStem => bonus.min(500),
+        MatchKind::Prefix => bonus,
+        MatchKind::Substring => bonus / 2,
+        MatchKind::Subsequence | MatchKind::Typo => bonus / 4,
+    }
 }
 
 #[inline]

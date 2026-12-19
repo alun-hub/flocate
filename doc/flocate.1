@@ -295,6 +295,33 @@ Files below the roots of your own index (by default
 are taken from your own index, which is normally updated more often and follows your exclude rules. Everything else comes from the system index. If your own index is more than 24 hours older than the system index, files below its roots are taken from both, without duplicates, so that new files are still found.
 .PP
 The TUI and the Web UI show which indexes are searched and when they were updated. They keep using the system index that existed when they were started.
+.SH RANKING
+The best matches are shown first: names that are exactly the query, then names that start with it, contain it, and finally fuzzy and misspelled matches. Within this order, shorter paths, recently changed files and files below the current directory or
+.B $HOME
+are preferred.
+.PP
+Files in
+.IR /etc ,
+its direct subdirectories and the command directories such as
+.I /usr/bin
+get a bonus, so that
+.B flocate sudo
+shows
+.I /etc/sudoers
+near the top.
+.PP
+Directories with copies or generated files are ranked lower, but can still be found. Examples are
+.IR .git ,
+.IR node_modules ,
+container storage, build chroots,
+.IR /nix/store ,
+the Go module cache, kernel modules and translations. Use
+.B [noise]
+in
+.I config.toml
+to add directory names, or to list names under
+.B clean
+that should not be ranked lower.
 .SH AUTOMATIC UPDATES
 Installing the package does not build an index or start anything. Enable one of the systemd timers below to keep an index up to date. The system timer and the user timer are independent and can be used together.
 .SS Whole system, as root

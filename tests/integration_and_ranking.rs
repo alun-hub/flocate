@@ -226,6 +226,49 @@ fn ranking_facit_golden_queries() {
 }
 
 #[test]
+fn central_system_files_rank_above_similar_names_elsewhere() {
+    let now_ns = 1_760_000_000i64 * 1_000_000_000;
+    let mut b = IndexBuilder::new(vec![b"/".to_vec()], 1_760_000_000, 1);
+    let root = b.add_dir(b"/", NO_PARENT, 1, 1, now_ns, now_ns, 0, 0).unwrap();
+    let dir = |b: &mut IndexBuilder, path: &str, inode| {
+        b.add_dir(path.as_bytes(), root, 1, inode, now_ns, now_ns, 0, 0).unwrap()
+    };
+    let etc = dir(&mut b, "/etc", 2);
+    let bin = dir(&mut b, "/usr/bin", 3);
+    let home = dir(&mut b, "/home/alun", 4);
+    let src = dir(&mut b, "/home/alun/sudo/src", 5);
+    for (d, name) in [
+        (etc, "sudoers"),
+        (etc, "hosts"),
+        (etc, "hosts.conf"),
+        (etc, "my_report_old"),
+        (bin, "sudo"),
+        (home, "sudo"),
+        (home, "report"),
+        (home, "report-2026.txt"),
+        (src, "sudo.c"),
+        (src, "sudo.h"),
+        (src, "sudo_edit.c"),
+        (src, "sudo-logger.c"),
+        (src, "host.c"),
+        (src, "host-port.c"),
+    ] {
+        b.add_entry(d, NO_CHILD_DIR, name.as_bytes(), TypeFlags::NONE.bits(), now_ns, 10).unwrap();
+    }
+    let idx = IndexFile::from_bytes(b.serialize().unwrap()).unwrap();
+
+    // Files named exactly `sudo` first, then `/etc/sudoers` before all other names starting with `sudo`.
+    let res = top_paths(&idx, "sudo", None);
+    assert_eq!(res[2], "/etc/sudoers", "got: {res:?}");
+    assert!(res[..2].iter().all(|p| p.ends_with("/sudo")), "got: {res:?}");
+    assert_eq!(top_paths(&idx, "host", None)[0], "/etc/hosts");
+    assert_eq!(top_paths(&idx, "hosts", None)[0], "/etc/hosts");
+    // A weaker match in /etc does not beat better ones elsewhere.
+    let res = top_paths(&idx, "report", None);
+    assert_eq!(res, ["/home/alun/report", "/home/alun/report-2026.txt", "/etc/my_report_old"]);
+}
+
+#[test]
 fn end_to_end_fs_index_permissions_non_utf8_symlinks_and_lazy_lstat() {
     let tmp = TempDir::new("e2e");
     let root = tmp.path.join("tree");

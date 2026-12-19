@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::classify::{
-    ClassifyRules, TypeFlags, classify_entry_with_rules, dir_noise_level_with_rules,
+    ClassifyRules, TypeFlags, classify_entry_with_rules, dir_noise_level_at,
 };
 use crate::config::{DEFAULT_SNAPSHOT_DIRS, ExcludeRules, RuntimeConfig};
 use crate::index::format::{
@@ -405,7 +405,7 @@ fn reuse_cached_dir<'scope, 'a: 'scope>(
                     mtime_ns = child_meta.mtime_ns;
                     size = child_meta.size;
                     let child_noise =
-                        dir_noise_level_with_rules(name, noise_level, Some(shared.classify));
+                        dir_noise_level_at(&child_path, noise_level, shared.classify);
                     if shared
                         .visited
                         .lock()
@@ -545,7 +545,7 @@ fn rescan_dir_from_fs<'scope, 'a: 'scope>(
                 continue;
             }
 
-            let child_noise = dir_noise_level_with_rules(name, noise_level, Some(shared.classify));
+            let child_noise = dir_noise_level_at(&child_path, noise_level, shared.classify);
 
             entries.push(ScannedEntry {
                 name: name.to_vec(),

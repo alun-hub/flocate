@@ -338,6 +338,32 @@ pub fn dir_noise_level(dir_name: &[u8], parent_noise: u8) -> u8 {
     dir_noise_level_with_rules(dir_name, parent_noise, None)
 }
 
+/// Noise level of the directory at `path`, whose parent has level `parent_noise`.
+///
+/// Besides the name, this recognizes large trees of copies and generated files (container layers,
+/// build chroots, package stores, translations), which would otherwise bury the files in use.
+pub fn dir_noise_level_at(path: &[u8], parent_noise: u8, rules: &ClassifyRules) -> u8 {
+    let name = path.rsplit(|&b| b == b'/').next().unwrap_or(path);
+    let level = dir_noise_level_with_rules(name, parent_noise, Some(rules));
+    if rules.custom_noise.contains_key(name) {
+        return level;
+    }
+    level.max(bulk_dir_noise(path))
+}
+
+fn bulk_dir_noise(path: &[u8]) -> u8 {
+    match path {
+        b"/var/lib/docker" | b"/var/lib/containerd" | b"/var/lib/mock" | b"/var/cache/mock" => 3,
+        b"/var/lib/machines" | b"/var/lib/snapd/snap" | b"/snap" | b"/nix/store" => 2,
+        b"/usr/share/locale" | b"/usr/lib/modules" | b"/lib/modules" | b"/usr/src/kernels" => 1,
+        // Podman and Buildah, for root and for users. Also rootless Docker.
+        _ if path.ends_with(b"/containers/storage") || path.ends_with(b"/docker/overlay2") => 3,
+        _ if path.ends_with(b"/go/pkg/mod") => 3,
+        _ if path.ends_with(b"/flatpak/runtime") => 2,
+        _ => 0,
+    }
+}
+
 /// Compute noise level with optional `[noise]` overrides from `config.toml`.
 /// Inherits `parent_noise` so children of noisy directories stay deprioritized.
 pub fn dir_noise_level_with_rules(
@@ -475,6 +501,27 @@ mod tests {
         assert!(tf.contains(TypeFlags::CONF));
         assert_eq!(dir_noise_level_with_rules(b"build", 0, Some(&rules)), 0);
         assert_eq!(dir_noise_level_with_rules(b"generated", 0, Some(&rules)), 3);
+    }
+
+    #[test]
+    fn bulk_directories_are_noisy() {
+        let mut rules = ClassifyRules::default();
+        let level = |path: &[u8], rules: &ClassifyRules| dir_noise_level_at(path, 0, rules);
+        assert_eq!(level(b"/var/lib/containers/storage", &rules), 3);
+        assert_eq!(level(b"/home/a/.local/share/containers/storage", &rules), 3);
+        assert_eq!(level(b"/var/lib/mock", &rules), 3);
+        assert_eq!(level(b"/var/lib/flatpak/runtime", &rules), 2);
+        assert_eq!(level(b"/home/a/go/pkg/mod", &rules), 3);
+        assert_eq!(level(b"/usr/share/locale", &rules), 1);
+        // Only these exact places, not the same names elsewhere.
+        for path in [&b"/home/a/storage"[..], b"/home/a/mock", b"/etc/containers", b"/home/a/docker", b"/home/a/pkg/mod"] {
+            assert_eq!(level(path, &rules), 0);
+        }
+        assert_eq!(level(b"/home/a/node_modules", &rules), 3);
+        assert_eq!(dir_noise_level_at(b"/x/y", 2, &rules), 2);
+        // `clean` in config.toml wins.
+        rules.custom_noise.insert(b"storage".to_vec(), 0);
+        assert_eq!(level(b"/var/lib/containers/storage", &rules), 0);
     }
 
     #[test]
