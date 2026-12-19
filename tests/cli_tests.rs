@@ -82,6 +82,43 @@ fn cli_update_stats_search_and_exit_codes() {
     let grep_out = String::from_utf8_lossy(&grep_hit.stdout);
     assert!(grep_out.contains("etc/nginx/nginx.conf"), "stdout: {grep_out}");
 
+    // Every matching line, in the format of `grep -n`
+    let conf = root.join("etc/nginx/nginx.conf");
+    fs::write(&conf, "listen 80;\n# no\n\tLISTEN\t443; \x1b[1m\r\nlisten 8080").unwrap();
+    let all = |extra: &[&str]| {
+        let out = Command::new(flocate_bin())
+            .args(["--db", db.to_str().unwrap(), "@conf", "-g", "listen"])
+            .args(extra)
+            .output()
+            .unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap())
+    };
+    let path = conf.display();
+    assert_eq!(all(&[]), (Some(0), format!("{path}\n")));
+    assert_eq!(
+        all(&["--all-matches", "-n", "1"]),
+        (Some(0), format!("{path}:1:listen 80;\n{path}:3:\tLISTEN\t443; \x1b[1m\n{path}:4:listen 8080\n"))
+    );
+    assert!(all(&["--all-matches", "-0"]).1.starts_with(&format!("{path}\x001:listen 80;\n")));
+    // Wildcards, also in exclusions, and counting
+    fs::write(root.join("etc/nginx/nginx.conf.bak"), "x").unwrap();
+    let found = |args: &[&str]| {
+        let mut cmd = Command::new(flocate_bin());
+        cmd.args(["--update", "--root", root.to_str().unwrap(), "--db", db.to_str().unwrap()]);
+        assert!(cmd.output().unwrap().status.success());
+        let out = Command::new(flocate_bin()).args(["--db", db.to_str().unwrap()]).args(args).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap())
+    };
+    assert_eq!(found(&["*.conf"]), (Some(0), format!("{path}\n")));
+    assert_eq!(found(&["nginx.*", "!*.bak"]), (Some(0), format!("{path}\n")));
+    assert_eq!(found(&["nginx.*", "!etc*"]), (Some(1), String::new()));
+    assert_eq!(found(&["nginx.*", "--count"]), (Some(0), "2\n".to_string()));
+    assert_eq!(found(&["nginx.*", "-c", "-n", "1"]), (Some(0), "1\n".to_string()));
+    assert_eq!(found(&["nginx", "-c", "-g", "listen"]), (Some(0), "1\n".to_string()));
+    assert_eq!(found(&["*.none", "-c"]), (Some(1), "0\n".to_string()));
+    let no_grep = Command::new(flocate_bin()).args(["nginx", "--all-matches"]).output().unwrap();
+    assert_eq!(no_grep.status.code(), Some(2));
+
     // No match -> exit code 1
     let miss = Command::new(flocate_bin())
         .args(["--db", db.to_str().unwrap(), "zzzz_nonexistent_file_xyz"])

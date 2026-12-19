@@ -3,11 +3,12 @@ use std::io::{self, BufWriter, Write};
 
 use crate::classify::TypeFlags;
 use crate::index::format::EntryRecord;
-use crate::search::content::ContentSearchHit;
+use crate::search::content::{ContentSearchHit, MAX_SNIPPET_CHARS, content_marks};
 use crate::search::matcher::highlight_positions;
 use crate::search::query::Query;
 use crate::search::ranker::SearchHit;
 use crate::search::set::{HitVerifier, IndexSet};
+use crate::tui::preview::TextView;
 
 #[derive(Clone, Copy, Debug)]
 pub struct OutputOptions {
@@ -15,7 +16,10 @@ pub struct OutputOptions {
     pub plain: bool,
     pub print0: bool,
     pub no_check: bool,
+    /// Maximum number of files.
     pub limit: Option<usize>,
+    /// For a content search, write every line that matches instead of the first one of each file.
+    pub all_matches: bool,
 }
 
 /// Stream ranked search hits to `writer`, lazily checking existence via `lstat` unless `no_check`.
@@ -73,6 +77,8 @@ pub fn write_hits<W: Write>(
 
 /// Stream content-grep hits to `writer`. In TTY mode displays `path:line  snippet`;
 /// when piped or with `--plain`/`-0`, writes raw path bytes so scripts (`xargs`) keep working.
+/// With `all_matches`, the latter become `path:line:text` as written by `grep -n`, or with `-0`
+/// a NUL byte after the path like `grep -nZ`. Returns the number of files.
 pub fn write_content_hits<W: Write>(
     writer: W,
     set: &IndexSet,
@@ -97,6 +103,13 @@ pub fn write_content_hits<W: Write>(
             continue;
         };
 
+        // If the file was changed or removed since it was searched, the first match is all there is.
+        let text = if opts.all_matches {
+            TextView::load(&full_path, query.content_query.as_deref()).filter(|t| !t.matches.is_empty())
+        } else {
+            None
+        };
+
         let res = if use_color {
             let dir_path = index.dir_path(entry.dir_id).unwrap_or(b"");
             let name = index.entry_name(entry).unwrap_or(b"");
@@ -105,7 +118,8 @@ pub fn write_content_hits<W: Write>(
                 .get(entry.dir_id as usize)
                 .map(|d| d.noise_level)
                 .unwrap_or(0);
-            write_detail(&mut out, query, &ch.hit).and_then(|()| {
+            let mut write_row = |line_no, snippet: &str| {
+                write_detail(&mut out, query, &ch.hit)?;
                 write_colored_content_row(
                     &mut out,
                     entry,
@@ -113,9 +127,34 @@ pub fn write_content_hits<W: Write>(
                     name,
                     noise,
                     &query.terms,
-                    ch.content.line_no,
-                    &ch.content.line_text,
+                    line_no,
+                    snippet,
+                    query.content_query.as_deref().unwrap_or(""),
                 )
+            };
+            match &text {
+                Some(text) => text.matches.iter().try_for_each(|&i| {
+                    let snippet: String = text.line(i).trim_start().chars().take(MAX_SNIPPET_CHARS).collect();
+                    write_row(i + 1, &snippet)
+                }),
+                None => write_row(ch.content.line_no, &ch.content.line_text),
+            }
+        } else if let Some(text) = &text {
+            text.matches.iter().try_for_each(|&i| {
+                out.write_all(&full_path)?;
+                write!(out, "{}{}:", if opts.print0 { '\0' } else { ':' }, i + 1)?;
+                if opts.is_tty {
+                    // The file could contain control sequences.
+                    out.write_all(text.line(i).as_bytes())?;
+                } else {
+                    out.write_all(text.raw_line(i))?;
+                }
+                out.write_all(b"\n")
+            })
+        } else if opts.all_matches {
+            out.write_all(&full_path).and_then(|()| {
+                let separator = if opts.print0 { '\0' } else { ':' };
+                writeln!(out, "{separator}{}:{}", ch.content.line_no, ch.content.line_text)
             })
         } else {
             write_raw_row(&mut out, &full_path, opts.print0)
@@ -153,6 +192,7 @@ fn write_colored_content_row<W: Write>(
     terms: &[crate::search::query::QueryTerm],
     line_no: usize,
     snippet: &str,
+    pattern: &str,
 ) -> io::Result<()> {
     let tf = TypeFlags(entry.type_flags);
     let (badge, badge_color) = badge_style(tf);
@@ -168,7 +208,9 @@ fn write_colored_content_row<W: Write>(
 
     let marks = highlight_positions(name, terms);
     write_highlighted_sanitized(out, name, &marks, "")?;
-    writeln!(out, "\x1b[0;36m:{line_no}\x1b[0m  \x1b[90m{snippet}\x1b[0m")
+    write!(out, "\x1b[0;36m:{line_no}\x1b[0m  ")?;
+    write_highlighted_sanitized(out, snippet.as_bytes(), &content_marks(snippet, pattern), "90")?;
+    out.write_all(b"\x1b[0m\n")
 }
 
 fn write_raw_row<W: Write>(out: &mut W, path: &[u8], print0: bool) -> io::Result<()> {

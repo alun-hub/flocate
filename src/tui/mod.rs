@@ -25,11 +25,11 @@ use ratatui::{Frame, Terminal};
 use crate::classify::TypeFlags;
 use crate::clipboard::{self, Copied};
 use crate::config::{EditorConfig, RuntimeConfig};
-use crate::editor::open_in_cli_editor;
+use crate::editor::{open_in_cli_editor, open_folder};
 use crate::index::format::IndexFile;
 use crate::index::walker::{IndexStats, update_index};
 use crate::output::sanitize_for_terminal;
-use crate::search::content::{ContentMatch, DEFAULT_MAX_GREP_FILE_SIZE};
+use crate::search::content::{content_marks, ContentMatch, DEFAULT_MAX_GREP_FILE_SIZE};
 use crate::search::filter::SortOrder;
 use crate::search::matcher::{MatchMode, highlight_positions};
 use crate::search::query::Query;
@@ -864,6 +864,24 @@ pub fn run_tui(
                                 Some(copy_path(&path, tty.terminal.backend_mut()));
                         }
                     }
+                    KeyOutcome::OpenFolder => {
+                        let mut path = Vec::with_capacity(256);
+                        let is_dir = state
+                            .selected_hit()
+                            .filter(|_| !state.is_landing_mode())
+                            .and_then(|h| set.resolve(&h.hit, &mut path))
+                            .map(|(_, entry)| TypeFlags(entry.type_flags).contains(TypeFlags::DIR));
+                        if let Some(is_dir) = is_dir {
+                            state.status_notice =
+                                Some(match open_folder(Path::new(OsStr::from_bytes(&path)), is_dir) {
+                                    Ok(folder) => format!(
+                                        "Opening {}",
+                                        sanitize_for_terminal(folder.as_os_str().as_bytes())
+                                    ),
+                                    Err(e) => e,
+                                });
+                        }
+                    }
                     KeyOutcome::UpdateIndex => match &opts.update_cfg {
                         None => {
                             state.status_notice = Some(
@@ -950,6 +968,7 @@ enum KeyOutcome {
     Confirm,
     OpenEditor,
     CopyPath,
+    OpenFolder,
     UpdateIndex,
     QuitCancel,
 }
@@ -1033,6 +1052,7 @@ fn handle_key(state: &mut TuiState, key: KeyEvent) -> KeyOutcome {
         return match key.code {
             KeyCode::Char('c' | 'C') => KeyOutcome::CopyPath,
             KeyCode::Char('u' | 'U') => KeyOutcome::UpdateIndex,
+            KeyCode::Char('l' | 'L') => KeyOutcome::OpenFolder,
             KeyCode::Char('o' | 'O') => {
                 state.sort = state.sort.next();
                 state.list_state.select(None); // show the top of the new order
@@ -1656,8 +1676,44 @@ fn draw_mode_pills(frame: &mut Frame, area: Rect, state: &TuiState) {
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
+/// In front of the selected result.
+const ROW_MARKER: &str = "▸ ";
+
+fn text_width(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
+/// Shorten `dir`, which ends with `/`, to at most `max` columns by leaving out directories in the middle:
+/// `/home/…/project/src/`. The last ones say the most, so as many of them as possible are kept.
+fn shorten_dir(dir: String, max: usize) -> String {
+    if text_width(&dir) <= max {
+        return dir;
+    }
+    // Where each directory name starts, except the first one.
+    let starts: Vec<usize> =
+        dir.match_indices('/').map(|(i, _)| i + 1).filter(|&i| i > 1 && i < dir.len()).collect();
+    let first = &dir[..starts.first().copied().unwrap_or(0)];
+    for head in [first, ""] {
+        for &start in &starts {
+            let shorter = format!("{head}…/{}", &dir[start..]);
+            if text_width(&shorter) <= max {
+                return shorter;
+            }
+        }
+    }
+    // Not even the last name fits: keep its end.
+    let last = starts.last().copied().unwrap_or(0);
+    dir[last..]
+        .char_indices()
+        .skip(1)
+        .map(|(i, _)| format!("…{}", &dir[last + i..]))
+        .find(|shorter| text_width(shorter) <= max)
+        .unwrap_or_else(|| "…/".to_string())
+}
+
 fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, set: &IndexSet) {
     let selected_idx = state.list_state.selected();
+    let row_width = (area.width as usize).saturating_sub(2 + text_width(ROW_MARKER)); // 2 for the borders
 
     let items: Vec<ListItem> = state
         .hits
@@ -1718,6 +1774,14 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, set: &Index
             if dir_path != b"/" && !dir_path.ends_with(b"/") {
                 dir_str.push('/');
             }
+            // The name matters most, then the start of the line found in the file.
+            let mut reserved = text_width(&sanitize_for_terminal(name));
+            if let Some(cm) = &disp.content {
+                let line = text_width(&cm.line_text).min(row_width / 3);
+                reserved += text_width(&format!(":{} ", cm.line_no)) + line;
+            }
+            let used: usize = spans.iter().map(Span::width).sum();
+            let dir_str = shorten_dir(dir_str, row_width.saturating_sub(used + reserved));
             spans.push(Span::styled(dir_str, dir_style));
 
             let marks = highlight_positions(name, &state.active_query.terms);
@@ -1772,7 +1836,10 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, set: &Index
                     snip_style = snip_style.bg(bg);
                 }
                 spans.push(Span::styled(format!(":{} ", cm.line_no), ln_style));
-                spans.push(Span::styled(cm.line_text.clone(), snip_style));
+                let pattern = state.active_query.content_query.as_deref().unwrap_or("");
+                let marks = content_marks(&cm.line_text, pattern);
+                let found_style = snip_style.fg(Color::LightYellow);
+                build_highlighted_spans(cm.line_text.as_bytes(), &marks, snip_style, found_style, &mut spans);
             }
 
             let mut item = ListItem::new(Line::from(spans));
@@ -1807,7 +1874,7 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, set: &Index
     let list = List::new(items)
         .block(Block::default().borders(Borders::ALL).title(title))
         .highlight_style(Style::default().bg(SELECTED_BG))
-        .highlight_symbol("▸ ");
+        .highlight_symbol(ROW_MARKER);
 
     frame.render_stateful_widget(list, area, &mut state.list_state);
 }
@@ -2001,7 +2068,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, state: &TuiState) {
         ""
     };
     let text = format!(
-        " Enter: select  Ctrl+E: edit  Alt+C: copy path  Esc: cancel{next_match}  {preview_label}  Alt+↓/↑: jump tier  F3: mode  Ctrl+G /: grep  Tab: type  Alt+U: update index"
+        " Enter: select  Ctrl+E: edit  Alt+C: copy path  Alt+L: open folder  Esc: cancel{next_match}  {preview_label}  Alt+↓/↑: jump tier  F3: mode  Ctrl+G /: grep  Tab: type  Alt+U: update index"
     );
     let p = Paragraph::new(text).style(Style::default().fg(MUTED_UI_FG));
     frame.render_widget(p, area);
@@ -2369,5 +2436,26 @@ mod tests {
         assert_eq!(st.list_state.selected(), Some(2));
         st.jump_match_tier(false);
         assert_eq!(st.list_state.selected(), Some(0));
+    }
+
+    #[test]
+    fn long_directories_are_shortened_in_the_middle() {
+        let dir = "/home/me/projects/flocate/src/";
+        let short = |max| shorten_dir(dir.to_string(), max);
+        assert_eq!(short(30), dir);
+        assert_eq!(short(29), "/home/…/projects/flocate/src/");
+        assert_eq!(short(28), "/home/…/flocate/src/");
+        assert_eq!(short(13), "/home/…/src/");
+        assert_eq!(short(11), "…/src/");
+        assert_eq!(short(5), "…rc/");
+        assert_eq!(short(3), "…c/");
+        assert_eq!(short(0), "…/");
+        assert_eq!(shorten_dir("/".into(), 0), "…/");
+        assert_eq!(shorten_dir("/åäö/日本語/x/".into(), 9), "/åäö/…/x/");
+        for max in 2..40 {
+            for d in [dir, "/averylongsingledirectory/", "/a/日本語日本語/"] {
+                assert!(text_width(&shorten_dir(d.into(), max)) <= max, "{d} {max}");
+            }
+        }
     }
 }

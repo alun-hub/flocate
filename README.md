@@ -115,7 +115,10 @@ flocate ngnix @conf              # Typo-tolerant search restricted to config fil
 flocate etc ngnix conf           # Multi-term directory + filename search
 flocate -m exact ptop            # Exact filename or stem match only
 flocate @conf -g "listen 8080"   # Index-guided content grep inside config files
+flocate @conf -g listen --all-matches  # Every matching line, not only the first one in each file
 flocate "my file" !bak           # Quoted phrase with inline exclusion
+flocate '*.conf' '!*.bak'         # Wildcards match the whole name (quote them in a shell)
+flocate -c @conf changed:1d      # Only print how many files were found
 flocate @conf changed:1d         # Config files changed in the last 24 hours
 flocate @log size:100M --sort size  # Large log files, the largest first
 flocate --stats                  # Show statistics of your own index and the system index
@@ -150,8 +153,10 @@ Better matches are always shown first, so a stricter mode mainly shortens the li
 | `changed:..1y` | not changed for a year |
 | `size:100M` | at least 100 MiB. Units: `K`, `M`, `G`, `T` |
 | `size:..10K`, `size:1M..1G` | at most 10 KiB, or between two sizes |
+| `*.conf`, `conf*`, `img_??.png` | the whole name, where `*` is any characters and `?` is one. In quotation marks they are ordinary characters |
+| `!old`, `!*.bak` | leave out names and folders that contain this, or that match the pattern |
 
-Write them among the search words, or use `--changed` and `--size`. `<` and `>` also work (`size:>100M`), but must be quoted in a shell. To search for a name that looks like a filter, put it in quotes: `"size:big"` (in a shell: `'"size:big"'`).
+Wildcards mean the same in all match modes. Write `changed:` and `size:` among the search words, or use `--changed` and `--size`. `<` and `>` also work (`size:>100M`), but must be quoted in a shell. To search for a name that looks like a filter, put it in quotes: `"size:big"` (in a shell: `'"size:big"'`).
 
 Order the results with `--sort changed` (last changed first) or `--sort size` (largest first), with `Alt+O` in the TUI, or with the menu above the results in the Web UI. The time or size is then shown next to each result.
 
@@ -184,9 +189,11 @@ Times and sizes are read from the disk, so recent changes count. Only when more 
 | `Alt+↓` / `Alt+↑` / `F4` | Jump between match tiers (`Exact` → `Prefix` → `Substring` → `Fuzzy` → `Typo`) | Same, or click a kind of match above the results |
 | `Ctrl+G` (or type `/text`) | Toggle inline content grep inside matching files | Toggle inline content grep |
 | `Alt+N` / `Alt+P` | Next / previous match inside the selected file | Same, or click `Previous` / `Next` above the preview |
+| – | The preview shows all matches in a file, so `--all-matches` is only for the command line, where there is no preview | Same |
 | `F5` / `Alt+→` | Go to the preview: arrows and `PgUp`/`PgDn` scroll, `n` / `N` step through matches, `Esc` returns | Click in the preview (or `Tab` to it) for the same keys |
 | `F2` / `Ctrl+O` | Toggle preview pane | Same (`F2`), or click `Hide` / `Show preview` |
 | `Alt+C` | Copy the selected path to the clipboard (through the terminal with OSC 52, and with `wl-copy`, `xclip` or `xsel` if installed) | Same, or `Enter`, or click `Copy` |
+| `Alt+L` | Open the folder of the selected file in the file manager of the desktop. Over SSH, use `cd "$(dirname "$(flocate -i)")"` or the shell helper `fcd` instead | Same, or click `Folder` |
 | `Alt+O` | Change the order: best match, last changed, largest | Same, or use the menu above the results |
 | – | Start with a search from the command line, e.g. `flocate -i sudo @conf` | The search is in the address after `#`, so Back, reloading and bookmarks work. It is never sent to the server. |
 | `Alt+U` | Update your own index in the background and repeat the search | Same, or click `Update index` |

@@ -1,4 +1,4 @@
-.TH FLOCATE 1 "2026-12-19" "flocate 0.66" "User Commands"
+.TH FLOCATE 1 "2026-12-19" "flocate 0.67" "User Commands"
 .SH NAME
 flocate \- fast fuzzy filesystem locator with typo tolerance, file type classification, content grep, and interactive TUI
 .SH SYNOPSIS
@@ -126,7 +126,22 @@ Order of the results:
 (largest first).
 .TP
 .BI \-g ", " \-\-grep " TEXT"
-Search text inside matching files using SIMD-accelerated parallel scanning. Automatically skips directories, symlinks, compiled binaries, libraries, archives, media, and files larger than 2 MiB, scanning clean directories before noisy directories.
+Search text inside matching files using SIMD-accelerated parallel scanning. Automatically skips directories, symlinks, compiled binaries, libraries, archives, media, and files larger than 2 MiB, scanning clean directories before noisy directories. Shows the first matching line of each file in a terminal, and only the path when piped.
+.TP
+.B \-\-all\-matches
+With
+.BR \-\-grep ,
+show every matching line instead of the first one in each file. When piped or with
+.BR \-\-plain ,
+each is written as
+.IR path : line : text ,
+like
+.B grep \-n
+does. With
+.BR \-0 ,
+a NUL byte follows the path instead of a colon.
+.B \-\-limit
+still counts files. In the TUI and the Web UI, step through the matches with Alt+N and Alt+P.
 .TP
 .BI \-\-exclude " PATTERN"
 Exclude paths or filenames containing
@@ -134,7 +149,12 @@ Exclude paths or filenames containing
 (case-insensitive). Repeatable.
 .TP
 .BI \-n ", " \-\-limit " N"
-Maximum number of results to display (default 25 in a terminal, unlimited when piped).
+Maximum number of files to display (default 25 in a terminal, unlimited when piped).
+.TP
+.BR \-c ", " \-\-count
+Print only the number of files found. Without
+.B \-\-limit
+all are counted.
 .TP
 .BR \-0 ", " \-\-print0
 Terminate output paths with a NUL byte for safe use with
@@ -195,7 +215,9 @@ Filter by file type inline (e.g.
 .BR @conf ", " @bin ", " @lib ).
 .TP
 .BI ! pattern
-Exclude matching paths/names inline (use
+Exclude matching paths/names inline. With wildcards, as in
+.BR !*.bak ,
+the pattern must match the whole name of the file or of a directory above it (use
 .B \-\-exclude
 in shells where
 .B !
@@ -210,6 +232,15 @@ switches to index-guided content grep inside matched text files (e.g.
 .BI """" phrase """"
 Quoted arguments containing spaces match as a phrase (e.g.
 .BR "flocate ""my file""" ).
+.TP
+.BR * " and " ?
+Wildcards for any characters and for exactly one. The pattern must match the whole name, in every match mode:
+.B *.conf
+finds
+.I nginx.conf
+but not
+.IR nginx.conf.bak .
+Upper and lower case are treated alike. Quote the pattern in a shell. In a phrase they are ordinary characters.
 .TP
 .BI changed: when
 Only files changed in a period:
@@ -415,6 +446,11 @@ Toggle preview pane (shows metadata, directory listing, or file contents startin
 Copy the path of the selected file to the clipboard without leaving the TUI. This is done through the terminal (OSC 52, which also works over SSH, but not in all terminals) and with
 .BR wl\-copy ", " xclip " or " xsel
 if installed. Paths with control characters are not copied. Also works in the Web UI.
+.TP
+.B Alt+L
+Open the folder of the selected file in the file manager of the desktop, with
+.BR xdg\-open (1).
+Not available as root. Also works in the Web UI.
 .TP
 .B Alt+O
 Change the order of the results: best match, last changed or largest. Also works in the Web UI.

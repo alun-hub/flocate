@@ -15,7 +15,7 @@ complete -c flocate -l size -d 'Only files of a size, e.g. 100M (at least), ..10
 complete -c flocate -l sort -d 'Order of the results: best (best match; default), changed (last changed first) or size (largest first)' -r
 complete -c flocate -s g -l grep -d 'Search text inside matching files (skips binaries, media, archives, and >2 MiB files)' -r
 complete -c flocate -l exclude -d 'Exclude paths or filenames containing this pattern' -r
-complete -c flocate -s n -l limit -d 'Maximum number of hits to show (default 25 in TTY, unlimited when piped)' -r
+complete -c flocate -s n -l limit -d 'Maximum number of files to show (default 25 in TTY, unlimited when piped)' -r
 complete -c flocate -l bind -d 'Override bind address for --web (default: 127.0.0.1)' -r
 complete -c flocate -l port -d 'Override listen port for --web (default: 7878)' -r
 complete -c flocate -l update -d 'Update the search index'
@@ -23,6 +23,8 @@ complete -c flocate -l full -d 'Force a full reindex (used with --update)'
 complete -c flocate -l system -d 'Search only the shared root-built system index (/var/cache/flocate/index.floc)'
 complete -c flocate -l user -d 'Search only your own index, not the shared system index'
 complete -c flocate -l stats -d 'Show index statistics'
+complete -c flocate -l all-matches -d 'With --grep, show every matching line instead of the first one in each file (path:line:text when piped)'
+complete -c flocate -s c -l count -d 'Print only the number of files found'
 complete -c flocate -s 0 -l print0 -d 'NUL-separated raw output for scripts (xargs -0)'
 complete -c flocate -l plain -d 'Print plain paths without colors or badges'
 complete -c flocate -l no-check -d 'Skip lstat existence checks before displaying results'

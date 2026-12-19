@@ -123,6 +123,9 @@ pub fn passes_prefilter(term: &QueryTerm, candidate: &[u8]) -> bool {
 
 #[inline]
 pub fn passes_prefilter_mode(term: &QueryTerm, candidate: &[u8], mode: MatchMode) -> bool {
+    if term.is_glob {
+        return true; // as fast to match as to filter
+    }
     if term.lower.is_empty() {
         return true;
     }
@@ -184,6 +187,12 @@ pub fn match_term_with_mode(
     }
     if candidate.is_empty() {
         return None;
+    }
+
+    if term.is_glob {
+        // The order is decided by where the file is, as for a filter: all names match equally well.
+        return glob_match(&term.lower, candidate, None)
+            .then_some(MatchScore { score: 5_000, kind: MatchKind::Exact });
     }
 
     if !passes_prefilter_mode(term, candidate, mode) {
@@ -279,6 +288,15 @@ pub fn highlight_positions(candidate: &[u8], terms: &[QueryTerm]) -> Vec<bool> {
         if term.lower.is_empty() {
             continue;
         }
+        if term.is_glob {
+            let mut positions = Vec::new();
+            if glob_match(&term.lower, candidate, Some(&mut positions)) {
+                for p in positions {
+                    marks[p] = true;
+                }
+            }
+            continue;
+        }
         let needle = &term.lower;
         // Prefer contiguous substring highlight if present
         if let Some(pos) = find_best_substring_pos(candidate, needle) {
@@ -314,6 +332,59 @@ fn eq_ignore_ascii_case(cand: &[u8], lower_needle: &[u8]) -> bool {
     cand.iter()
         .zip(lower_needle.iter())
         .all(|(&c, &n)| c.to_ascii_lowercase() == n)
+}
+
+/// Whether all of `name` matches `pattern` (in lower case), where `*` stands for any characters and `?` for
+/// one. Writes the positions of the other characters to `literal`.
+pub fn glob_match(pattern: &[u8], name: &[u8], mut literal: Option<&mut Vec<usize>>) -> bool {
+    let (mut p, mut n) = (0, 0);
+    // After the last `*`: its position, where the rest of the name starts, and the length of `literal`.
+    let mut star: Option<(usize, usize, usize)> = None;
+    while n < name.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                star = Some((p, n, literal.as_ref().map_or(0, |l| l.len())));
+                p += 1;
+            }
+            Some(b'?') => {
+                p += 1;
+                n = next_char(name, n);
+            }
+            Some(&c) if c == name[n].to_ascii_lowercase() => {
+                if let Some(l) = &mut literal {
+                    l.push(n);
+                }
+                p += 1;
+                n += 1;
+            }
+            _ => {
+                // Let the last `*` take one more character and try again.
+                let Some((at, from, len)) = star else {
+                    return false;
+                };
+                let from = next_char(name, from);
+                star = Some((at, from, len));
+                if let Some(l) = &mut literal {
+                    l.truncate(len);
+                }
+                p = at + 1;
+                n = from;
+            }
+        }
+    }
+    pattern[p..].iter().all(|&b| b == b'*')
+}
+
+/// Start of the character after the one at `at`. Every invalid UTF-8 byte counts as a character.
+fn next_char(name: &[u8], at: usize) -> usize {
+    let len = match name[at] {
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => 1,
+    };
+    let is_whole = name.get(at + 1..at + len).is_some_and(|rest| rest.iter().all(|b| b & 0xc0 == 0x80));
+    if is_whole { at + len } else { at + 1 }
 }
 
 #[inline]
@@ -903,5 +974,38 @@ mod tests {
         let t_typo = term("ngnix");
         assert!(match_term_with_mode(&t_typo, b"nginx.conf", MatchMode::Fuzzy).is_none());
         assert!(match_term_with_mode(&t_typo, b"nginx.conf", MatchMode::Typo).is_some());
+    }
+
+    #[test]
+    fn wildcards_match_whole_names() {
+        let matches = |pattern: &str, name: &str| {
+            let term = QueryTerm::new(pattern.to_string(), false);
+            assert!(term.is_glob);
+            MatchMode::ALL.iter().all(|&m| match_term_with_mode(&term, name.as_bytes(), m).is_some())
+        };
+        for (pattern, name) in [
+            ("*.conf", "nginx.conf"),
+            ("*.CONF", "Nginx.Conf"),
+            ("*", ".hidden"),
+            ("nginx*", "nginx"),
+            ("*a*b", "aabab"),
+            ("??.txt", "åä.txt"),
+            ("*ö?", "köö"),
+            ("a*b*c", "a-b-b-c"),
+            ("min?fil*", "min fil.pdf"),
+        ] {
+            assert!(matches(pattern, name), "{pattern} {name}");
+        }
+        for (pattern, name) in
+            [("*.conf", "a.conf.bak"), ("conf*", "a.conf"), ("?.txt", ".txt"), ("??", "å"), ("a*b", "ab.c")]
+        {
+            assert!(!matches(pattern, name), "{pattern} {name}");
+        }
+        // Not valid UTF-8, and cut off in the middle of a character.
+        assert!(glob_match(b"a??b", b"a\xff\xfeb", None) && glob_match(b"a?", b"a\xe2", None));
+        assert!(!QueryTerm::new("*.conf".into(), true).is_glob);
+
+        let marks = highlight_positions(b"a.conf.conf", &[QueryTerm::new("*.conf".into(), false)]);
+        assert_eq!(marks.iter().position(|&m| m), Some(6));
     }
 }

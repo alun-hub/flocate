@@ -75,7 +75,8 @@ impl TextView {
         self.starts.len()
     }
 
-    fn raw_line(&self, idx: usize) -> &[u8] {
+    /// Line `idx` (0-based) as it is in the file, without the line ending.
+    pub fn raw_line(&self, idx: usize) -> &[u8] {
         let end = self.starts.get(idx + 1).copied().unwrap_or(self.data.len());
         let mut line = &self.data[self.starts[idx]..end];
         while let [rest @ .., b'\n' | b'\r'] = line {
@@ -189,10 +190,17 @@ pub fn build_preview(path_bytes: &[u8], type_flags: TypeFlags) -> PreviewData {
     }
 }
 
+fn describe_error(e: &std::io::Error, action: &str) -> String {
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied => format!("You do not have permission to {action}."),
+        _ => format!("Could not {action}: {e}"),
+    }
+}
+
 fn read_dir_preview(path: &Path) -> Vec<String> {
     let rd = match fs::read_dir(path) {
         Ok(r) => r,
-        Err(e) => return vec![format!("Failed to open directory: {e}")],
+        Err(e) => return vec![describe_error(&e, "list this directory")],
     };
 
     let mut items: Vec<(bool, String)> = Vec::new();
@@ -232,7 +240,7 @@ fn read_file_preview(path: &Path) -> Vec<String> {
         .open(path)
     {
         Ok(f) => f,
-        Err(e) => return vec![format!("Failed to read file: {e}")],
+        Err(e) => return vec![describe_error(&e, "read this file")],
     };
     if !file.metadata().is_ok_and(|m| m.file_type().is_file()) {
         return vec!["(Special file — no preview available)".to_string()];

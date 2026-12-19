@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use crate::classify::TypeFlags;
 use crate::config::{APP_VERSION, RuntimeConfig};
-use crate::editor::open_in_gui_editor;
+use crate::editor::{open_folder, open_in_gui_editor};
 use crate::index::format::{EntryRecord, IndexFile, ensure_safe_parent_dir};
 use crate::index::walker::{UpdateReason, update_index};
 use crate::output::{format_bytes, sanitize_for_terminal};
@@ -1007,6 +1007,16 @@ fn handle_api_open(
         Ok(found) => found,
         Err(response) => return response,
     };
+    if params.get("folder").is_some_and(|v| v == "1") {
+        let is_dir = type_flags.contains(TypeFlags::DIR);
+        return match open_folder(Path::new(OsStr::from_bytes(&path_buf)), is_dir) {
+            Ok(folder) => {
+                let shown = sanitize_for_terminal(folder.as_os_str().as_bytes());
+                ("200 OK", format!("{{\"ok\":true,\"folder\":{}}}", json_str(&shown)))
+            }
+            Err(msg) => ("500 Internal Server Error", format!("{{\"error\":{}}}", json_str(&msg))),
+        };
+    }
     let focus_line = params.get("line").and_then(|v| v.parse::<usize>().ok());
     if type_flags.contains(TypeFlags::DIR) {
         return (

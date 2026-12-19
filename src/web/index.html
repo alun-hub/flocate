@@ -310,8 +310,9 @@
     .hit-text { display: flex; gap: 12px; white-space: nowrap; font-size: 14px; }
     .hit-text .num { flex: 0 0 5ch; text-align: right; color: var(--ink-soft); }
     .hit-text .txt { overflow: hidden; text-overflow: ellipsis; padding-bottom: 2px; }
-    .hit-actions { position: absolute; right: 6px; top: 4px; display: none; gap: 4px; padding-left: 8px; background: inherit; }
+    .hit-actions { flex: none; align-self: center; display: none; gap: 4px; margin: -4px 0; } /* as high as a row without buttons */
     .hit-row:hover .hit-actions, .hit-row.selected .hit-actions { display: flex; }
+    .hit-row:hover .hit-dir, .hit-row.selected .hit-dir { min-width: 0; } /* the name needs the room */
     .hit-actions .btn { padding: 2px 10px; background: var(--paper); font-family: var(--sans); }
 
     .empty-state { padding: 24px 20px; max-width: 48ch; }
@@ -424,6 +425,7 @@
           <dl class="syntax">
             <div><dt><button type="button" class="example" data-example="ssh @conf"><b>ssh @conf</b></button></dt><dd>only config files</dd></div>
             <div><dt><button type="button" class="example" data-example="ssh !old"><b>ssh !old</b></button></dt><dd>leave out names with “old”</dd></div>
+            <div><dt><button type="button" class="example" data-example="*.conf"><b>*.conf</b></button></dt><dd>names that end with “.conf”</dd></div>
             <div><dt><button type="button" class="example" data-example="@conf changed:7d"><b>@conf changed:7d</b></button></dt><dd>changed in the last 7 days</dd></div>
             <div><dt><button type="button" class="example" data-example="size:100M"><b>size:100M</b></button></dt><dd>files of at least 100 MiB</dd></div>
             <div><dt><button type="button" class="example" data-example="etc host"><b>etc host</b></button></dt><dd>words from the folder and the name</dd></div>
@@ -464,6 +466,7 @@
             <h2 id="preview-title"></h2>
             <div class="preview-actions">
               <button type="button" class="btn" id="preview-open-btn" title="Ctrl+E" hidden>Open in editor</button>
+              <button type="button" class="btn" id="preview-folder-btn" title="Alt+L" hidden>Open folder</button>
               <button type="button" class="btn" id="preview-copy-btn" title="Enter or Alt+C" hidden>Copy path</button>
               <button type="button" class="btn" id="preview-hide-btn" title="F2">Hide</button>
             </div>
@@ -485,6 +488,7 @@
     <table>
       <tr><td>↑ ↓</td><td>Choose a result</td></tr>
       <tr><td>Alt+↑ Alt+↓</td><td>Go to results that match more or less closely</td></tr>
+      <tr><td>Alt+L</td><td>Open the folder in the file manager</td></tr>
       <tr><td>Enter Alt+C</td><td>Copy the path</td></tr>
       <tr><td>Ctrl+E</td><td>Open in editor</td></tr>
       <tr><td>Alt+N Alt+P</td><td>Next or previous match in the file</td></tr>
@@ -531,6 +535,7 @@
     const previewTitle = document.getElementById("preview-title");
     const previewMeta = document.getElementById("preview-meta");
     const previewBody = document.getElementById("preview-body");
+    const previewFolderBtn = document.getElementById("preview-folder-btn");
     const previewOpenBtn = document.getElementById("preview-open-btn");
     const previewCopyBtn = document.getElementById("preview-copy-btn");
     const matchNav = document.getElementById("match-nav");
@@ -589,6 +594,20 @@
         }
       } catch {
         showToast("The editor could not be opened.");
+      }
+    }
+
+    async function openFolder(hit) {
+      const params = new URLSearchParams({ index: hit.index, id: hit.id, folder: 1 });
+      try {
+        const res = await fetch("/api/open?" + params.toString(), {
+          method: "POST",
+          headers: { "X-Flocate-Action": "1" },
+        });
+        const data = await res.json();
+        showToast(res.ok && data.ok ? `Opening ${data.folder}` : data.error || "The folder could not be opened.");
+      } catch {
+        showToast("The folder could not be opened.");
       }
     }
 
@@ -946,7 +965,9 @@
         renderHighlightedName(name, hit.name, hit.highlights);
         const dir = element("span", "hit-dir");
         dir.appendChild(element("bdi", "", hit.dir.length > 1 ? hit.dir.replace(/\/$/, "") : hit.dir));
-        row.append(name, dir, element("span", "hit-type", hit.detail !== null ? hit.detail : TYPE_NAMES[hit.badge] || ""));
+        const actions = element("div", "hit-actions");
+        row.append(name, dir, actions);
+        row.append(element("span", "hit-type", hit.detail !== null ? hit.detail : TYPE_NAMES[hit.badge] || ""));
         li.appendChild(row);
 
         if (hit.line_no) {
@@ -957,12 +978,11 @@
           li.appendChild(text);
         }
 
-        const actions = element("div", "hit-actions");
         if (hit.badge !== "DIR") {
           actions.appendChild(actionButton("Open", "Open in editor (Ctrl+E)", () => openInEditor(hit)));
         }
+        actions.appendChild(actionButton("Folder", "Open the folder (Alt+L)", () => openFolder(hit)));
         actions.appendChild(actionButton("Copy", "Copy the path (Enter)", () => copyPath(hit.path)));
-        li.appendChild(actions);
 
         li.addEventListener("click", () => selectHit(idx));
         li.addEventListener("dblclick", () => copyPath(hit.path));
@@ -1016,6 +1036,7 @@
       state.preview = null;
       updateMatchNav();
       previewOpenBtn.hidden = true;
+      previewFolderBtn.hidden = true;
       previewCopyBtn.hidden = true;
       previewMeta.replaceChildren();
       previewBody.replaceChildren();
@@ -1034,6 +1055,8 @@
       const controller = new AbortController();
       state.previewAbort = controller;
 
+      previewFolderBtn.hidden = false;
+      previewFolderBtn.onclick = () => openFolder(hit);
       previewCopyBtn.hidden = false;
       previewCopyBtn.onclick = () => copyPath(hit.path);
       if (hit.badge !== "DIR") {
@@ -1391,6 +1414,11 @@
         if (k === "c") {
           e.preventDefault();
           if (state.selected >= 0) copyPath(state.hits[state.selected].path);
+          return;
+        }
+        if (k === "l") {
+          e.preventDefault();
+          if (state.selected >= 0 && state.hits[state.selected]) openFolder(state.hits[state.selected]);
           return;
         }
         if (k === "u") {

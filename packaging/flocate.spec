@@ -5,7 +5,7 @@
 %global __brp_mangle_shebangs_exclude_from ^/usr/src/debug/
 
 Name:           flocate
-Version:        0.66
+Version:        0.67
 Release:        1%{?dist}
 Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
 
@@ -104,6 +104,13 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %{_userunitdir}/flocate-web.service
 
 %changelog
+* Sat Dec 19 2026 alun <alun@localhost> - 0.67-1
+- Release 0.67: Wildcards such as *.conf, also in exclusions
+- Open the folder of the selected file in the file manager
+- Add --all-matches and --count
+- Shorten long paths in the middle in the TUI, so that the file name is visible
+- Highlight the found text in the results of a content search
+
 * Sat Dec 19 2026 alun <alun@localhost> - 0.66-1
 - Release 0.66: Filter by time of change and size, and sort by them
 - Keep the search in the address of the Web UI, so that Back and bookmarks work

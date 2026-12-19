@@ -32,8 +32,8 @@ _flocate() {
 '-g+[Search text inside matching files (skips binaries, media, archives, and >2 MiB files)]:TEXT:_default' \
 '--grep=[Search text inside matching files (skips binaries, media, archives, and >2 MiB files)]:TEXT:_default' \
 '*--exclude=[Exclude paths or filenames containing this pattern]:PATTERN:_default' \
-'-n+[Maximum number of hits to show (default 25 in TTY, unlimited when piped)]:N:_default' \
-'--limit=[Maximum number of hits to show (default 25 in TTY, unlimited when piped)]:N:_default' \
+'-n+[Maximum number of files to show (default 25 in TTY, unlimited when piped)]:N:_default' \
+'--limit=[Maximum number of files to show (default 25 in TTY, unlimited when piped)]:N:_default' \
 '--bind=[Override bind address for --web (default\: 127.0.0.1)]:ADDR:_default' \
 '--port=[Override listen port for --web (default\: 7878)]:PORT:_default' \
 '--update[Update the search index]' \
@@ -41,6 +41,9 @@ _flocate() {
 '--system[Search only the shared root-built system index (/var/cache/flocate/index.floc)]' \
 '(--system)--user[Search only your own index, not the shared system index]' \
 '--stats[Show index statistics]' \
+'(-i --interactive --web)--all-matches[With --grep, show every matching line instead of the first one in each file (path\:line\:text when piped)]' \
+'(-i --interactive --web --all-matches)-c[Print only the number of files found]' \
+'(-i --interactive --web --all-matches)--count[Print only the number of files found]' \
 '-0[NUL-separated raw output for scripts (xargs -0)]' \
 '--print0[NUL-separated raw output for scripts (xargs -0)]' \
 '--plain[Print plain paths without colors or badges]' \

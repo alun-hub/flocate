@@ -19,7 +19,7 @@ use crate::security::VisibilityChecker;
 
 /// Default max file size read during on-demand content search (2 MiB).
 pub const DEFAULT_MAX_GREP_FILE_SIZE: u64 = 2 * 1024 * 1024;
-const MAX_SNIPPET_CHARS: usize = 160;
+pub(crate) const MAX_SNIPPET_CHARS: usize = 160;
 const BINARY_PROBE_BYTES: usize = 512;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -300,6 +300,30 @@ fn scan_wave(
     }
 }
 
+/// Which bytes of `line` belong to an occurrence of the text that a content search looks for.
+pub fn content_marks(line: &str, pattern: &str) -> Vec<bool> {
+    let mut marks = vec![false; line.len()];
+    let needle = pattern.trim().to_lowercase();
+    if needle.is_empty() {
+        return marks;
+    }
+    // Lower case can have another length, so remember where each byte came from.
+    let mut lower = String::with_capacity(line.len());
+    let mut origin = Vec::with_capacity(line.len());
+    for (at, ch) in line.char_indices() {
+        for l in ch.to_lowercase() {
+            lower.push(l);
+            origin.extend(std::iter::repeat_n((at, at + ch.len_utf8()), l.len_utf8()));
+        }
+    }
+    for (at, found) in lower.match_indices(&needle) {
+        let (start, _) = origin[at];
+        let (_, end) = origin[at + found.len() - 1];
+        marks[start..end].fill(true);
+    }
+    marks
+}
+
 pub(crate) struct CompiledNeedle {
     lower_bytes: Vec<u8>,
     is_ascii: bool,
@@ -449,6 +473,18 @@ mod tests {
         let m = needle.find_first_match(data).unwrap();
         assert_eq!(m.line_no, 3);
         assert!(m.line_text.contains("sökord"), "snippet: {}", m.line_text);
+    }
+
+    #[test]
+    fn marks_every_occurrence_in_a_line() {
+        let marked = |line: &str, pattern: &str| {
+            let marks = content_marks(line, pattern);
+            line.char_indices().map(|(i, c)| if marks[i] { c } else { '.' }).collect::<String>()
+        };
+        assert_eq!(marked("listen LISTEN 80", "listen"), "listen.LISTEN...");
+        assert_eq!(marked("İİ SÖKORD", "sökord"), "...SÖKORD");
+        assert_eq!(marked("abc", "x"), "...");
+        assert_eq!(marked("abc", " "), "...");
     }
 
     #[test]

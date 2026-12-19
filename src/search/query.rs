@@ -2,6 +2,11 @@ use crate::classify::TypeFlags;
 use crate::search::filter::{Detail, FileFilter, SortOrder};
 use crate::search::matcher::MatchMode;
 
+/// Whether `pattern` has wildcards.
+pub fn is_glob(pattern: &[u8]) -> bool {
+    pattern.iter().any(|b| matches!(b, b'*' | b'?'))
+}
+
 /// A single compiled positive search term.
 #[derive(Clone, Debug)]
 pub struct QueryTerm {
@@ -9,6 +14,8 @@ pub struct QueryTerm {
     pub lower: Vec<u8>,
     pub has_upper: bool,
     pub is_phrase: bool,
+    /// Contains `*` or `?`, and must match the whole name. Never set for phrases.
+    pub is_glob: bool,
     pub is_ascii: bool,
     pub char_mask: u64,
     pub max_edits: u8,
@@ -37,11 +44,13 @@ impl QueryTerm {
             _ => 2,
         };
 
+        let is_glob = !is_phrase && is_glob(&lower);
         Self {
             raw,
             lower,
             has_upper,
             is_phrase,
+            is_glob,
             is_ascii,
             char_mask,
             max_edits,

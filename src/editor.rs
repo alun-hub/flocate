@@ -2,10 +2,12 @@ use std::env;
 use std::ffi::OsString;
 use std::fs::{self, Metadata, OpenOptions};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::config::EditorConfig;
+use crate::security::is_running_as_root;
 
 /// Resolve the CLI editor command for TUI (`config.editor.cli` -> `$EDITOR` -> `$VISUAL` -> `vi`).
 pub fn resolve_cli_editor(cfg: &EditorConfig) -> String {
@@ -198,6 +200,33 @@ pub fn open_in_gui_editor(
         let _ = child.wait();
     });
     Ok(name)
+}
+
+/// Show `path` in the file manager of the desktop: the directory itself, or else the one it is in. Returns
+/// the directory.
+pub fn open_folder(path: &Path, is_dir: bool) -> Result<&Path, String> {
+    if is_running_as_root() {
+        return Err("The file manager is not started as root.".to_string());
+    }
+    if ["WAYLAND_DISPLAY", "DISPLAY"].iter().all(|var| env::var_os(var).is_none_or(|v| v.is_empty())) {
+        return Err("There is no desktop here to open the folder on.".to_string());
+    }
+    let folder = if is_dir { path } else { path.parent().unwrap_or(path) };
+    if !fs::metadata(folder).map_err(|e| format!("Cannot access the folder: {e}"))?.is_dir() {
+        return Err("The folder no longer exists.".to_string());
+    }
+    let mut child = Command::new("xdg-open")
+        .arg(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0) // stays open when the terminal is closed
+        .spawn()
+        .map_err(|e| format!("xdg-open could not be started: {e}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(folder)
 }
 
 #[cfg(test)]

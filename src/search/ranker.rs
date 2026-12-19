@@ -6,8 +6,8 @@ use rayon::prelude::*;
 use crate::classify::TypeFlags;
 use crate::index::format::{EntryRecord, IndexFile, NO_PARENT};
 use crate::search::filter::SortOrder;
-use crate::search::matcher::{MatchKind, match_term_with_mode, passes_prefilter_mode};
-use crate::search::query::Query;
+use crate::search::matcher::{glob_match, MatchKind, match_term_with_mode, passes_prefilter_mode};
+use crate::search::query::{Query, is_glob};
 
 /// Ranked search hit referencing an entry inside an `IndexFile`.
 #[derive(Clone, Copy, Debug)]
@@ -491,6 +491,14 @@ fn contains_ascii_ci(haystack: &[u8], lower_needle: &[u8]) -> bool {
 
 fn is_excluded(excludes: &[Vec<u8>], dir_path: &[u8], name: &[u8]) -> bool {
     for ex in excludes {
+        if is_glob(ex) {
+            // `!*.bak` or `!node*`: the name itself, or that of a directory above it.
+            let mut names = dir_path.split(|&b| b == b'/').filter(|part| !part.is_empty());
+            if glob_match(ex, name, None) || names.any(|part| glob_match(ex, part, None)) {
+                return true;
+            }
+            continue;
+        }
         if contains_ascii_ci(name, ex) || contains_ascii_ci(dir_path, ex) {
             return true;
         }

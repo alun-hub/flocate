@@ -348,6 +348,7 @@ fn end_to_end_fs_index_permissions_non_utf8_symlinks_and_lazy_lstat() {
             print0: false,
             no_check: false,
             limit: Some(10),
+            all_matches: false,
         },
     )
     .unwrap();
@@ -370,6 +371,7 @@ fn end_to_end_fs_index_permissions_non_utf8_symlinks_and_lazy_lstat() {
             print0: true,
             no_check: true,
             limit: None,
+            all_matches: false,
         },
     )
     .unwrap();

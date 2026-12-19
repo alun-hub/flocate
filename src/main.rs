@@ -104,13 +104,21 @@ struct Cli {
     #[arg(short = 'g', long = "grep", value_name = "TEXT")]
     grep: Option<String>,
 
+    /// With --grep, show every matching line instead of the first one in each file (path:line:text when piped)
+    #[arg(long, requires = "grep", conflicts_with_all = ["interactive", "web"])]
+    all_matches: bool,
+
     /// Exclude paths or filenames containing this pattern
     #[arg(long = "exclude", value_name = "PATTERN")]
     excludes: Vec<String>,
 
-    /// Maximum number of hits to show (default 25 in TTY, unlimited when piped)
+    /// Maximum number of files to show (default 25 in TTY, unlimited when piped)
     #[arg(short = 'n', long = "limit", value_name = "N")]
     limit: Option<usize>,
+
+    /// Print only the number of files found
+    #[arg(short = 'c', long, conflicts_with_all = ["interactive", "web", "all_matches"])]
+    count: bool,
 
     /// NUL-separated raw output for scripts (xargs -0)
     #[arg(short = '0', long = "print0")]
@@ -617,31 +625,41 @@ fn print_index_stats(title: &str, path: &Path, index: &IndexFile, visible: Optio
 fn run_search(query: &Query, cli: &Cli, set: &IndexSet) -> ExitCode {
     let ctx = SearchContext::current();
     let is_tty = stdout_is_tty();
-    let limit = cli.limit.or(if is_tty && !cli.print0 {
+    let limit = cli.limit.or(if is_tty && !cli.print0 && !cli.count {
         Some(25)
     } else {
         None
     });
 
+    // Count what would have been written, so that hidden and removed files are left out in the same way.
+    let mut out: Box<dyn Write> = if cli.count { Box::new(io::sink()) } else { Box::new(io::stdout().lock()) };
     let opts = OutputOptions {
-        is_tty,
+        is_tty: is_tty && !cli.count,
         plain: cli.plain,
         print0: cli.print0,
         no_check: cli.no_check,
         limit,
+        all_matches: cli.all_matches,
     };
 
-    let stdout = io::stdout();
     let res = if query.content_query.is_some() {
         let (hits, _) = set
             .search_content(query, &ctx, None, limit, DEFAULT_MAX_GREP_FILE_SIZE)
             .unwrap_or_default();
-        write_content_hits(stdout.lock(), set, &hits, query, opts)
+        write_content_hits(&mut out, set, &hits, query, opts)
     } else {
         let (hits, _) = set.search(query, &ctx, None, None).unwrap_or_default();
-        write_hits(stdout.lock(), set, &hits, query, opts)
+        write_hits(&mut out, set, &hits, query, opts)
     };
 
+    if let (true, Ok(found)) = (cli.count, &res) {
+        if let Err(e) = writeln!(io::stdout(), "{found}") {
+            if e.kind() != io::ErrorKind::BrokenPipe {
+                eprintln!("flocate: output error: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
     match res {
         Ok(0) => ExitCode::from(1),
         Ok(_) => ExitCode::SUCCESS,
