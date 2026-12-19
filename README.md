@@ -25,7 +25,7 @@
 
 ### Local Web UI (`flocate --web`)
 
-| Landing view | Content grep & line-highlighted preview (`@conf /listen`) |
+| Landing view | Content grep & line-highlighted preview (`@conf ssh /host`) |
 |---|---|
 | ![flocate Web UI landing view](doc/screenshots/web-landing.png) | ![flocate Web UI content grep and preview](doc/screenshots/web-results.png) |
 
@@ -160,13 +160,13 @@ Better matches are always shown first, so a stricter mode mainly shortens the li
 | `Ctrl+E` | Open selected file in CLI editor (`[editor] cli` → `$EDITOR` → `$VISUAL` → `vi`; jumps to grepped line) | Open selected file in GUI editor (`[editor] gui` → `xdg-open`; jumps to grepped line) |
 | `Esc` / `Ctrl+C` | Cancel and exit (exit `1`) | Reset back to landing view (`Esc`) |
 | `↑` / `↓` / `Ctrl+K` / `Ctrl+J` | Move selection | Move selection (`↑` / `↓`) |
-| `Tab` / `Shift+Tab` / `Alt+1..8` | Switch file type filter pill | Toggle `@type` filter inline (`Alt+1..8` or click pills) |
-| `F3` / `Ctrl+F` / `Alt+E,S,F,B` | Switch match mode (`Exact`, `Substring`, `Fuzzy`, `Broad`) | Switch match mode (`F3`, `Alt+E,S,F,B`, or click pills) |
-| `Alt+↓` / `Alt+↑` / `F4` | Jump between match tiers (`Exact` → `Prefix` → `Substring` → `Fuzzy` → `Typo`) | Jump between match tiers (`Alt+↓` / `Alt+↑`) |
+| `Tab` / `Shift+Tab` / `Alt+1..8` | Switch file type filter pill | Toggle `@type` filter inline (`Alt+1..8` or click a name) |
+| `F3` / `Ctrl+F` / `Alt+E,S,F,B` | Switch match mode (`Exact`, `Substring`, `Fuzzy`, `Broad`) | Switch match mode (`F3`, `Alt+E,S,F,B`, or click the scale) |
+| `Alt+↓` / `Alt+↑` / `F4` | Jump between match tiers (`Exact` → `Prefix` → `Substring` → `Fuzzy` → `Typo`) | Same, or click a kind of match above the results |
 | `Ctrl+G` (or type `/text`) | Toggle inline content grep inside matching files | Toggle inline content grep |
-| `Alt+N` / `Alt+P` | Next / previous match inside the selected file | – |
-| `F5` / `Alt+→` | Go to the preview: arrows and `PgUp`/`PgDn` scroll, `n` / `N` step through matches, `Esc` returns | – |
-| `F2` / `Ctrl+O` | Toggle preview pane | Preview pane is always visible in results view |
+| `Alt+N` / `Alt+P` | Next / previous match inside the selected file | Same, or click `Previous` / `Next` above the preview |
+| `F5` / `Alt+→` | Go to the preview: arrows and `PgUp`/`PgDn` scroll, `n` / `N` step through matches, `Esc` returns | Click in the preview (or `Tab` to it) for the same keys |
+| `F2` / `Ctrl+O` | Toggle preview pane | Same (`F2`), or click `Hide` / `Show preview` |
 | `Ctrl+U` / `Ctrl+W` | Clear query / delete previous word | Standard input editing |
 
 ---

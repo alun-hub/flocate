@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the licenses of all crates linked into the flocate binary to stdout.
+"""Write the licenses of all crates and fonts in the flocate binary to stdout.
 
 Run in the repository root. Fails if a crate declares no license or ships no license text, so that
 a release never silently lacks a notice it must include.
@@ -55,6 +55,9 @@ for pkg in sorted((packages[i] for i in seen if i != root), key=lambda p: (p["na
         else:
             printed[body] = origin
             print(f"\n--- {text.name} ---\n{body}")
+
+fonts = pathlib.Path("src/web/fonts/LICENSE").read_text().strip()
+print(f"\n{'=' * 78}\nFonts of the Web UI\nLicense: OFL-1.1\n\n{fonts}")
 
 if missing:
     sys.exit("No license or license text found for:\n  " + "\n  ".join(missing))

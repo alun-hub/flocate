@@ -1378,8 +1378,10 @@ fn draw_search_bar(frame: &mut Frame, area: Rect, state: &TuiState, total_indexe
             format!(" searching… ({} indexed) ", format_with_commas(total_indexed))
         }
     } else if let Some(scanned) = state.files_scanned {
+        // Reading stops at the limit, so then there can be more matches.
+        let first = if state.total_matches >= TUI_MAX_VERIFIED { "first " } else { "" };
         format!(
-            " {} matches ({:.1} ms | {} files read) ",
+            " {first}{} matches ({:.1} ms | {} files read) ",
             state.total_matches, state.elapsed_ms, scanned
         )
     } else {

@@ -23,12 +23,15 @@ use crate::search::matcher::{MatchMode, highlight_positions};
 use crate::search::query::Query;
 use crate::search::ranker::{SearchContext, SearchHit};
 use crate::search::set::{HitVerifier, IndexSet};
-use crate::tui::preview::build_preview_at_line;
+use crate::tui::preview::{TextView, build_preview};
 
 const INDEX_HTML: &str = include_str!("index.html");
 const LOGO_FULL_SVG: &str = include_str!("logo-full.svg");
 const LOGO_SVG: &str = include_str!("logo.svg");
 const ICON_SVG: &str = include_str!("icon.svg");
+const FONT_SANS: &[u8] = include_bytes!("fonts/cantarell.woff2");
+const FONT_MONO: &[u8] = include_bytes!("fonts/adwaita-mono-regular.woff2");
+const FONT_MONO_BOLD: &[u8] = include_bytes!("fonts/adwaita-mono-bold.woff2");
 const MAX_WEB_HITS: usize = 250;
 const WEB_TOP_K: usize = 500;
 const MAX_CONCURRENT_CONNS: usize = 32;
@@ -40,45 +43,47 @@ const LOGIN_HTML: &str = r#"<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>flocate — Sign in</title>
+  <title>Sign in to flocate</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <style>
-    :root { color-scheme: light dark; }
+    @font-face { font-family: "Cantarell Web"; src: url("/fonts/cantarell.woff2") format("woff2"); font-weight: 100 800; }
+    :root { color-scheme: light dark; --paper: #ffffff; --ink: #1c2148; --ink-soft: #5b6290; --exact: #5563ee; }
+    @media (prefers-color-scheme: dark) {
+      :root { --paper: #171a33; --ink: #eceefb; --ink-soft: #a6addb; --exact: #8b97ff; }
+    }
+    * { box-sizing: border-box; }
     body {
-      margin: 0; min-height: 100vh; display: grid; place-items: center;
-      font-family: system-ui, -apple-system, sans-serif;
-      background: light-dark(#f8fafc, #111318);
-      color: light-dark(#0f172a, #e5e7eb);
+      margin: 0; padding: clamp(32px, 11vh, 120px) clamp(20px, 7vw, 112px);
+      font: 400 17px/1.45 "Cantarell Web", Cantarell, system-ui, sans-serif;
+      background: var(--paper); color: var(--ink);
     }
-    .card {
-      width: min(440px, 92vw); padding: 28px; border-radius: 14px;
-      background: light-dark(#ffffff, #1b1f27);
-      border: 1px solid light-dark(#e2e8f0, #2e3440);
-      box-shadow: 0 8px 28px rgba(0,0,0,.18);
+    main { max-width: 640px; }
+    .logo { display: block; width: 240px; margin: 0 0 32px -2px; }
+    h1 { font-size: 24px; font-weight: 800; line-height: 1.25; margin: 0 0 8px; }
+    p { color: var(--ink-soft); margin: 0 0 24px; }
+    code { font-family: ui-monospace, monospace; color: var(--ink); }
+    form {
+      display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 8px 0 16px;
+      border: 4px solid var(--ink); border-radius: 16px;
     }
-    .logo { display: block; height: 40px; margin: 0 auto 14px; }
-    h1 { font-size: 1.05rem; margin: 0 0 8px; text-align: center; }
-    p { font-size: 0.88rem; opacity: .82; line-height: 1.45; margin: 0 0 16px; }
-    form { display: flex; flex-direction: column; gap: 10px; }
-    input {
-      padding: 10px 12px; border-radius: 8px; font-family: ui-monospace, monospace;
-      border: 1px solid light-dark(#cbd5e1, #3b4252);
-      background: light-dark(#f8fafc, #111318); color: inherit; font-size: 0.88rem;
-    }
+    form:focus-within { border-color: var(--exact); }
+    input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+    input::placeholder { color: var(--ink-soft); opacity: 1; }
     button {
-      padding: 10px 14px; border-radius: 8px; border: 0; cursor: pointer;
-      background: #4f6ef7; color: #fff; font-weight: 600; font-size: 0.92rem;
+      border: 0; border-radius: 8px; padding: 6px 14px; cursor: pointer;
+      background: var(--ink); color: var(--paper); font: inherit; font-weight: 600;
     }
-    button:hover { opacity: .92; }
+    button:hover { background: var(--exact); }
+    button:focus-visible { outline: 3px solid var(--exact); outline-offset: 2px; }
   </style>
 </head>
 <body>
-  <main class="card">
+  <main>
     <img src="/logo.svg" alt="flocate" class="logo">
-    <h1>Session authentication required</h1>
-    <p>Open the tokenized URL printed by <code>flocate --web</code>, or paste the session token from your <code>0600</code> token file below.</p>
+    <h1>Open the link from your terminal</h1>
+    <p><code>flocate --web</code> prints a link that signs you in. You can also paste the token at the end of that link here.</p>
     <form method="POST" action="/auth">
-      <input type="password" name="token" placeholder="Paste session token" autocomplete="off" required autofocus>
+      <input type="password" name="token" placeholder="Token" aria-label="Token" autocomplete="off" required autofocus>
       <button type="submit">Sign in</button>
     </form>
   </main>
@@ -414,7 +419,7 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
     }
 
     match (req.method.as_str(), req.path.as_str()) {
-        // Static SVG brand assets (needed on both login and main views).
+        // Static logos and fonts (needed on both login and main views).
         ("GET", "/logo-full.svg") => {
             write_response(&mut stream, "200 OK", "image/svg+xml", LOGO_FULL_SVG.as_bytes())
         }
@@ -423,6 +428,15 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
         }
         ("GET", "/icon.svg") => {
             write_response(&mut stream, "200 OK", "image/svg+xml", ICON_SVG.as_bytes())
+        }
+        ("GET", "/fonts/cantarell.woff2") => {
+            write_response(&mut stream, "200 OK", "font/woff2", FONT_SANS)
+        }
+        ("GET", "/fonts/adwaita-mono-regular.woff2") => {
+            write_response(&mut stream, "200 OK", "font/woff2", FONT_MONO)
+        }
+        ("GET", "/fonts/adwaita-mono-bold.woff2") => {
+            write_response(&mut stream, "200 OK", "font/woff2", FONT_MONO_BOLD)
         }
         ("POST", "/auth") => {
             let params = parse_query_params(&req.body);
@@ -655,7 +669,7 @@ fn write_response(
          X-Content-Type-Options: nosniff\r\n\
          X-Frame-Options: DENY\r\n\
          Referrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'self'\r\n\
+         Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'\r\n\
          Connection: close\r\n\r\n",
         body.len()
     );
@@ -689,7 +703,7 @@ fn handle_api_stats(state: &WebState) -> String {
 
 fn handle_api_search(state: &WebState, params: &HashMap<String, String>) -> String {
     let Some(set) = state.current_set() else {
-        return r#"{"ready":false,"error":"No index found. Click Reindex or run `flocate --update`."}"#.to_string();
+        return r#"{"ready":false,"error":"No index found. Click Update index or run `flocate --update`."}"#.to_string();
     };
 
     let raw_q = params.get("q").map(String::as_str).unwrap_or("");
@@ -754,13 +768,15 @@ fn handle_api_search(state: &WebState, params: &HashMap<String, String>) -> Stri
     };
 
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    // A content search stops reading files at the limit, so then there can be more matches.
+    let limited = is_grep && total_matches >= limit;
     let scanned_field = match files_scanned {
         Some(n) => n.to_string(),
         None => "null".to_string(),
     };
 
     format!(
-        "{{\"ready\":true,\"elapsed_ms\":{elapsed_ms:.2},\"total_matches\":{total_matches},\"files_scanned\":{scanned_field},\"is_grep\":{is_grep},\"hits\":[{}]}}",
+        "{{\"ready\":true,\"elapsed_ms\":{elapsed_ms:.2},\"total_matches\":{total_matches},\"files_scanned\":{scanned_field},\"limited\":{limited},\"is_grep\":{is_grep},\"hits\":[{}]}}",
         hits_json.join(",")
     )
 }
@@ -844,6 +860,12 @@ fn resolve_requested_entry(
     }
 }
 
+/// Lines sent per preview request. The page asks for more when scrolling.
+const PREVIEW_CHUNK_LINES: usize = 500;
+
+/// Metadata and a part of the contents of an entry, with the numbers of all lines that match the content
+/// search in `q`. The part starts at line `from`, or else surrounds `line` or the first match.
+/// All line numbers are 1-based.
 fn handle_api_preview(
     state: &WebState,
     params: &HashMap<String, String>,
@@ -855,22 +877,46 @@ fn handle_api_preview(
         Ok(found) => found,
         Err(response) => return response,
     };
-    let focus_line = params.get("line").and_then(|v| v.parse::<usize>().ok());
-    let preview = build_preview_at_line(&path_buf, type_flags, focus_line);
-    let meta_json: Vec<String> = preview.metadata_lines.iter().map(|s| json_str(s)).collect();
-    let lines_json: Vec<String> = preview.body_lines.iter().map(|s| json_str(s)).collect();
-    let hl_json = match preview.highlight_body_line {
-        Some(i) => i.to_string(),
-        None => "null".to_string(),
-    };
+    let preview = build_preview(&path_buf, type_flags);
+    let query = Query::parse_str(params.get("q").map_or("", String::as_str));
+    let text = TextView::load(&path_buf, query.content_query.as_deref());
 
+    let contents = match &text {
+        Some(text) => {
+            let number = |key: &str| params.get(key).and_then(|v| v.parse::<usize>().ok());
+            let count = text.line_count();
+            let start = match number("from") {
+                Some(from) => from.saturating_sub(1),
+                None => number("line")
+                    .or(text.matches.first().map(|m| m + 1))
+                    .unwrap_or(1)
+                    .min(count)
+                    .saturating_sub(PREVIEW_CHUNK_LINES / 2),
+            }
+            .min(count);
+            let end = start.saturating_add(PREVIEW_CHUNK_LINES).min(count);
+            let lines: Vec<String> = (start..end).map(|i| json_str(&text.line(i))).collect();
+            let matches: Vec<String> = text.matches.iter().map(|m| (m + 1).to_string()).collect();
+            format!(
+                "\"lines\":[{}],\"first_line\":{},\"line_count\":{count},\"matches\":[{}],\"truncated\":{}",
+                lines.join(","),
+                start + 1,
+                matches.join(","),
+                text.truncated
+            )
+        }
+        None => {
+            let lines: Vec<String> = preview.body_lines.iter().map(|s| json_str(s)).collect();
+            format!("\"lines\":[{}],\"first_line\":null,\"matches\":[]", lines.join(","))
+        }
+    };
+    let meta_json: Vec<String> = preview.metadata_lines.iter().map(|s| json_str(s)).collect();
     (
         "200 OK",
         format!(
-            "{{\"title\":{},\"metadata\":[{}],\"lines\":[{}],\"highlight_line\":{hl_json}}}",
+            "{{\"title\":{},\"metadata\":[{}],{contents}}}",
             json_str(&preview.body_title),
-            meta_json.join(","),
-            lines_json.join(",")
+            meta_json.join(",")
         ),
     )
 }
@@ -1273,10 +1319,11 @@ mod tests {
             .unwrap();
         let (pcode, pbody) = handle_api_preview(
             &st,
-            &parse_query_params(&format!("id={entry_id}&line=3")),
+            &parse_query_params(&format!("id={entry_id}&line=3&q=@conf+%2Flisten")),
         );
         assert_eq!(pcode, "200 OK");
-        assert!(pbody.contains("Contents (line 3)"), "preview: {pbody}");
+        assert!(pbody.contains("\"first_line\":1,"), "preview: {pbody}");
+        assert!(pbody.contains("\"matches\":[3]"), "preview: {pbody}");
         assert!(pbody.contains("listen 8080;"), "preview: {pbody}");
 
         // Open endpoint rejects missing id and directories, and opens regular files
@@ -1344,6 +1391,44 @@ mod tests {
         );
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("root"));
+    }
+
+    #[test]
+    fn preview_sends_parts_of_long_files_and_all_matches() {
+        let base = std::env::temp_dir().join(format!("flocate-webprev-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("root")).unwrap();
+        let body: String = (1..=2000)
+            .map(|i| if [7, 1200, 1990].contains(&i) { format!("Root {i}\n") } else { format!("line {i}\n") })
+            .collect();
+        fs::write(base.join("root/big.conf"), body).unwrap();
+        let cfg = RuntimeConfig::resolve(Some(base.join("i.floc")), vec![base.join("root")], Some(1));
+        crate::index::walker::build_full_index(&cfg).unwrap();
+        let opts = WebServerOptions {
+            bind: "127.0.0.1".into(),
+            port: 0,
+            open_browser: false,
+            no_check: false,
+            is_system: false,
+        };
+        let st = WebState::new(cfg, opts, None, "token".into());
+        let set = st.current_set().unwrap();
+        let idx = set.index(SOURCE_OWN).unwrap();
+        let id = idx.entries().iter().position(|e| idx.entry_name(e) == Some(b"big.conf")).unwrap();
+        let get = |rest: &str| handle_api_preview(&st, &parse_query_params(&format!("id={id}{rest}"))).1;
+
+        let first = get("&q=big+%2Froot");
+        assert!(first.contains("\"matches\":[7,1200,1990]") && first.contains("\"first_line\":1,"));
+        assert!(first.contains("\"line 500\"") && !first.contains("\"line 501\""));
+        let jump = get("&q=big+%2Froot&line=1200");
+        assert!(jump.contains("\"Root 1200\"") && jump.contains("\"first_line\":951,"));
+        let more = get("&q=big+%2Froot&from=1801");
+        assert!(more.contains("\"line 2000\"") && more.contains("\"line_count\":2000"));
+        // Without a content search, and beyond the end.
+        assert!(get("&q=big").contains("\"matches\":[]"));
+        assert!(get(&format!("&from={}", usize::MAX)).contains("\"lines\":[]"));
+        assert!(get(&format!("&line={}", usize::MAX)).contains("\"line 2000\""));
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

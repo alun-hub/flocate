@@ -7,769 +7,447 @@
   <title>flocate</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <style>
+    @font-face { font-family: "Cantarell Web"; src: url("/fonts/cantarell.woff2") format("woff2"); font-weight: 100 800; }
+    @font-face { font-family: "Adwaita Mono Web"; src: url("/fonts/adwaita-mono-regular.woff2") format("woff2"); font-weight: 400; }
+    @font-face { font-family: "Adwaita Mono Web"; src: url("/fonts/adwaita-mono-bold.woff2") format("woff2"); font-weight: 700; }
+
+    /* The six colors of the logo each mean one way of matching, and nothing else. */
     :root {
       color-scheme: light dark;
+      --paper: #ffffff;
+      --mist: #eef0fb;
+      --mist-strong: #dde1f7;
+      --ink: #1c2148;
+      --ink-soft: #5b6290;
+      --edge: #c9cee9;
+      --exact: #5563ee;
+      --prefix: #9a4df0;
+      --substring: #12966a;
+      --fuzzy: #c98200;
+      --typo: #e8435c;
+      --content: #0b8ab5;
+      --content-tint: #d9f1fa;
 
-      /* Light theme base tokens */
-      --bg-light: #ffffff;
-      --surface-light: #f6f8fa;
-      --surface-hover-light: #edf2f7;
-      --selected-bg-light: #e0effe;
-      --border-light: #d0d7de;
-      --text-light: #1f2328;
-      --text-muted-light: #59636e;
-      --text-dim-light: #818b98;
-      --accent-light: #0969da;
-      --grep-light: #1a7f37;
-      --hl-bg-light: #fff1b8;
-      --hl-fg-light: #7c4d00;
-      --shadow-light: 0 2px 12px rgba(0, 0, 0, 0.08);
-
-      /* Dark theme base tokens */
-      --bg-dark: #14171d;
-      --surface-dark: #1c212b;
-      --surface-hover-dark: #252c38;
-      --selected-bg-dark: #263448;
-      --border-dark: #30394a;
-      --text-dark: #e6edf3;
-      --text-muted-dark: #9aa7b8;
-      --text-dim-dark: #6f7c8e;
-      --accent-dark: #58a6ff;
-      --grep-dark: #3fb950;
-      --hl-bg-dark: #4d3b0b;
-      --hl-fg-dark: #ffd866;
-      --shadow-dark: 0 4px 18px rgba(0, 0, 0, 0.42);
-
-      /* Fallback variables for browsers without light-dark() */
-      --bg: var(--bg-light);
-      --surface: var(--surface-light);
-      --surface-hover: var(--surface-hover-light);
-      --selected-bg: var(--selected-bg-light);
-      --border: var(--border-light);
-      --text: var(--text-light);
-      --text-muted: var(--text-muted-light);
-      --text-dim: var(--text-dim-light);
-      --accent: var(--accent-light);
-      --grep: var(--grep-light);
-      --hl-bg: var(--hl-bg-light);
-      --hl-fg: var(--hl-fg-light);
-      --shadow: var(--shadow-light);
-
-      --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, sans-serif;
-      --font-mono: ui-monospace, "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace;
-      accent-color: var(--accent);
+      /* Sans for what the app says, mono for what comes from the disk. */
+      --sans: "Cantarell Web", Cantarell, system-ui, sans-serif;
+      --mono: "Adwaita Mono Web", "Adwaita Mono", ui-monospace, monospace;
+      --stroke: 4px;
+      accent-color: var(--exact);
     }
 
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: var(--bg-dark);
-        --surface: var(--surface-dark);
-        --surface-hover: var(--surface-hover-dark);
-        --selected-bg: var(--selected-bg-dark);
-        --border: var(--border-dark);
-        --text: var(--text-dark);
-        --text-muted: var(--text-muted-dark);
-        --text-dim: var(--text-dim-dark);
-        --accent: var(--accent-dark);
-        --grep: var(--grep-dark);
-        --hl-bg: var(--hl-bg-dark);
-        --hl-fg: var(--hl-fg-dark);
-        --shadow: var(--shadow-dark);
+        --paper: #171a33;
+        --mist: #202445;
+        --mist-strong: #30366a;
+        --ink: #eceefb;
+        --ink-soft: #a6addb;
+        --edge: #444b80;
+        --exact: #8b97ff;
+        --prefix: #c08bff;
+        --substring: #2fd39b;
+        --fuzzy: #ffb020;
+        --typo: #ff6f83;
+        --content: #3cc5f0;
+        --content-tint: #1d4460;
       }
     }
 
-    @supports (color: light-dark(white, black)) {
-      :root {
-        --bg: light-dark(var(--bg-light), var(--bg-dark));
-        --surface: light-dark(var(--surface-light), var(--surface-dark));
-        --surface-hover: light-dark(var(--surface-hover-light), var(--surface-hover-dark));
-        --selected-bg: light-dark(var(--selected-bg-light), var(--selected-bg-dark));
-        --border: light-dark(var(--border-light), var(--border-dark));
-        --text: light-dark(var(--text-light), var(--text-dark));
-        --text-muted: light-dark(var(--text-muted-light), var(--text-muted-dark));
-        --text-dim: light-dark(var(--text-dim-light), var(--text-dim-dark));
-        --accent: light-dark(var(--accent-light), var(--accent-dark));
-        --grep: light-dark(var(--grep-light), var(--grep-dark));
-        --hl-bg: light-dark(var(--hl-bg-light), var(--hl-bg-dark));
-        --hl-fg: light-dark(var(--hl-fg-light), var(--hl-fg-dark));
-      }
-    }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
 
-    * { box-sizing: border-box; }
-
-    html, body {
-      margin: 0;
-      padding: 0;
-      height: 100%;
-      background: var(--bg);
-      color: var(--text);
-      font-family: var(--font-sans);
-      -webkit-font-smoothing: antialiased;
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: var(--paper);
+      color: var(--ink);
+      font: 400 15px/1.45 var(--sans);
     }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 3px solid var(--exact); outline-offset: 2px; border-radius: 6px; }
 
     .visually-hidden {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      padding: 0;
-      margin: -1px;
-      overflow: hidden;
-      clip: rect(0, 0, 0, 0);
-      white-space: nowrap;
+      position: absolute; width: 1px; height: 1px; margin: -1px;
+      overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+    }
+
+    .btn {
       border: 0;
+      border-radius: 8px;
+      padding: 6px 12px;
+      background: var(--mist);
+      font-weight: 600;
+      white-space: nowrap;
     }
+    .btn:hover { background: var(--mist-strong); }
+    .btn:disabled { color: var(--ink-soft); cursor: default; }
 
-    /* Logo: full name on the landing page, short name next to the search field */
-    .wordmark {
-      user-select: none;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      text-decoration: none;
-    }
-    .wordmark img { display: block; width: auto; }
+    /* Both views share this markup; `landing` and `results` arrange it differently. */
+    #app { min-height: 100%; display: flex; flex-direction: column; }
 
-    /* App shell transitions between landing and results modes */
-    #app {
-      min-height: 100%;
-      display: flex;
-      flex-direction: column;
-    }
+    .wordmark { display: block; flex-shrink: 0; }
+    .wordmark img { display: block; height: auto; }
 
-    #app.landing {
-      justify-content: center;
-      align-items: center;
-      padding: 24px 16px 64px;
-    }
-
-    .hero-header {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      width: 100%;
-      max-width: 720px;
-      gap: 18px;
-    }
-
-    #app.landing .wordmark { max-width: 100%; }
-    #app.landing .logo-full { width: 460px; max-width: 100%; height: auto; }
-    #app.landing .logo-short,
-    #app.results .logo-full { display: none; }
-
-    .subtitle {
-      margin: -8px 0 4px;
-      color: var(--text-muted);
-      font-size: 0.98rem;
-    }
-
-    #app.results .hero-header {
-      max-width: none;
-      align-items: stretch;
-      gap: 10px;
-      padding: 12px 18px;
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
-      position: sticky;
-      top: 0;
-      z-index: 20;
-    }
-
-    #app.results .subtitle,
-    #app.results .landing-extras {
-      display: none;
-    }
-
-    .top-row {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      width: 100%;
-    }
-
-    #app.landing .top-row {
-      flex-direction: column;
-      gap: 18px;
-    }
-
-    #app.results .wordmark { flex-shrink: 0; }
-    #app.results .logo-short { height: 32px; }
-
-    /* Search form */
     .search-form {
       flex: 1;
-      width: 100%;
-      max-width: 720px;
+      min-width: 0;
       display: flex;
       align-items: center;
-      background: var(--bg);
-      border: 1.5px solid var(--border);
-      border-radius: 999px;
-      padding: 6px 12px 6px 18px;
-      gap: 10px;
-      box-shadow: var(--shadow);
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      gap: 8px;
+      padding: 0 8px 0 16px;
+      border: var(--stroke) solid var(--ink);
+      border-radius: 16px;
     }
-
-    .search-form:focus-within {
-      border-color: var(--accent);
-    }
-
-    .search-form.grep-active {
-      border-color: var(--grep);
-    }
-
-    .search-icon {
-      color: var(--text-muted);
-      font-size: 1.1rem;
-      flex-shrink: 0;
-    }
-
+    .search-form:focus-within { border-color: var(--exact); }
+    .search-form.grep-active { border-color: var(--content); }
     #search-input {
       flex: 1;
       min-width: 0;
-      border: none;
-      outline: none;
-      background: transparent;
-      color: var(--text);
-      font-size: 1.02rem;
-      font-family: var(--font-sans);
-      padding: 6px 0;
+      border: 0;
+      outline: 0;
+      padding: 0;
+      background: none;
+      font-family: var(--mono);
     }
+    #search-input::placeholder { color: var(--ink-soft); opacity: 1; font-family: var(--sans); }
+    #search-input::-webkit-search-cancel-button { display: none; }
+    .clear-btn { background: none; color: var(--ink-soft); }
+    .submit-btn { background: var(--ink); color: var(--paper); }
+    .submit-btn:hover { background: var(--exact); }
 
-    #search-input::placeholder {
-      color: var(--text-dim);
-    }
-
-    .grep-tag {
-      display: none;
-      font-size: 0.72rem;
-      font-weight: 700;
-      padding: 2px 7px;
-      border-radius: 5px;
-      background: var(--grep);
-      color: #ffffff;
-      flex-shrink: 0;
-    }
-
-    .search-form.grep-active .grep-tag {
-      display: inline-block;
-    }
-
-    .icon-btn {
-      border: none;
-      background: transparent;
-      color: var(--text-muted);
-      cursor: pointer;
-      padding: 5px 8px;
-      border-radius: 999px;
-      font-size: 0.85rem;
+    /* Filters: words, with the logo's thick round stroke under the chosen ones */
+    .filters { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 0 -8px; }
+    .filter {
+      position: relative;
+      border: 0;
+      background: none;
+      padding: 6px 8px 10px;
+      color: var(--ink-soft);
       font-weight: 600;
-      transition: background 0.12s ease, color 0.12s ease;
+    }
+    .filter:hover { color: var(--ink); }
+    .filter.active { color: var(--ink); }
+    .filter.active::after {
+      content: "";
+      position: absolute;
+      inset: auto 8px 3px;
+      height: var(--stroke);
+      border-radius: var(--stroke);
+      background: var(--ink);
+    }
+    #grep-toggle-btn { margin-left: 16px; }
+    #grep-toggle-btn.active::after { background: var(--content); }
+
+    /* Match mode: each stop includes the ones before it, so the stroke is filled up to the chosen one */
+    .scale { list-style: none; margin: 0; padding: 0; display: flex; }
+    .stop { position: relative; --c: var(--exact); }
+    .stop:nth-child(2) { --c: var(--substring); }
+    .stop:nth-child(3) { --c: var(--fuzzy); }
+    .stop:nth-child(4) { --c: var(--typo); }
+    .stop-btn { border: 0; background: none; color: var(--ink-soft); font-weight: 600; }
+    .stop-btn:hover, .stop.current .stop-btn { color: var(--ink); }
+    .stop.current .stop-btn { font-weight: 800; }
+    .stop::before, .stop::after { content: ""; position: absolute; transition: background-color .2s; }
+    .stop::before { background: var(--edge); } /* the stroke from the stop before */
+    .stop::after { background: var(--paper); border: var(--stroke) solid var(--edge); border-radius: 50%; pointer-events: none; transition: border-color .2s, background-color .2s; }
+    .stop.on::before { background: var(--c); }
+    .stop.on::after { border-color: var(--c); }
+    .stop.current::after { background: var(--c); }
+    .stop:first-child::before { display: none; }
+
+    /* How the letters matched */
+    .k-exact { --k: var(--exact); }
+    .k-prefix { --k: var(--prefix); }
+    .k-substring { --k: var(--substring); }
+    .k-fuzzy { --k: var(--fuzzy); }
+    .k-typo { --k: var(--typo); }
+    .k-content { --k: var(--content); }
+    .hl {
+      padding-bottom: 2px;
+      background: linear-gradient(var(--k), var(--k)) 0 100% / 100% 3px no-repeat;
+      border-radius: 0 0 2px 2px;
+    }
+    .k-typo .hl {
+      padding: 0;
+      background: none;
+      text-decoration: underline wavy var(--k) 2px;
+      text-underline-offset: 3px;
+      text-decoration-skip-ink: none;
     }
 
-    .icon-btn:hover {
-      background: var(--surface-hover);
-      color: var(--text);
+    /* Landing */
+    #app.landing { padding: clamp(32px, 11vh, 120px) clamp(20px, 7vw, 112px) 32px; }
+    #app.landing .page-head { width: 100%; max-width: 1040px; }
+    #app.landing .top-row { display: grid; gap: 32px; }
+    #app.landing .wordmark { justify-self: start; width: min(460px, 100%); }
+    #app.landing .logo-full { width: 100%; }
+    #app.landing .logo-short, #app.results .logo-full { display: none; }
+    #app.landing .search-form { height: 68px; font-size: 21px; }
+    #app.landing .submit-btn { font-size: 17px; padding: 10px 20px; border-radius: 9px; }
+    #app.landing .controls { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 40px 64px; margin-top: 12px; }
+    #app.landing .filters { grid-column: 1 / -1; }
+    #app.landing .scale { flex-direction: column; }
+    #app.landing .stop { display: grid; grid-template-columns: 124px 1fr; align-items: baseline; padding: 0 0 20px 36px; }
+    #app.landing .stop:last-child { padding-bottom: 0; }
+    #app.landing .stop-btn { padding: 0; text-align: left; font-size: 17px; }
+    #app.landing .stop::after { left: 0; top: 3px; width: 20px; height: 20px; }
+    #app.landing .stop::before { left: 7px; width: 6px; bottom: calc(100% - 4px); height: calc(100% - 18px); }
+    #app.landing .stop:last-child::before { height: 29px; }
+    h2 { margin: 0 0 16px; font-size: 15px; font-weight: 400; color: var(--ink-soft); }
+    .example {
+      border: 0;
+      background: none;
+      padding: 0;
+      text-align: left;
+      font: 400 16px/1.45 var(--mono);
     }
+    .example b { font-weight: 700; }
+    .example:hover b { color: var(--exact); }
+    .example i { font: 400 15px var(--sans); color: var(--ink-soft); padding: 0 6px; }
+    .syntax { margin: 0; display: grid; gap: 12px; }
+    .syntax div { display: grid; grid-template-columns: 148px 1fr; align-items: baseline; }
+    .syntax dd { margin: 0; color: var(--ink-soft); }
+    .status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 48px; color: var(--ink-soft); }
+    .status-row .btn { color: var(--ink); }
 
-    .submit-btn {
-      border: none;
-      background: var(--accent);
-      color: #ffffff;
-      cursor: pointer;
-      padding: 6px 14px;
-      border-radius: 999px;
-      font-size: 0.85rem;
-      font-weight: 600;
-      flex-shrink: 0;
-    }
+    /* Results: the list and the preview scroll separately, so the page itself must not grow */
+    #app.results { height: 100vh; }
+    #app.results .page-head { padding: 14px 20px 8px; background: var(--paper); }
+    #app.results .top-row { display: flex; align-items: center; gap: 20px; }
+    #app.results .logo-short { width: 122px; }
+    .top-actions { display: flex; gap: 6px; margin-left: auto; }
+    #app.landing .top-actions { display: none; }
+    #app.results .search-form { height: 48px; max-width: 880px; font-size: 17px; border-radius: 14px; }
+    #app.results .controls { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 4px 32px; margin-top: 8px; }
+    #app.results .only-landing { display: none; }
+    #app.results .scale { padding-top: 2px; }
+    #app.results .stop { width: 92px; text-align: center; padding-top: 14px; }
+    #app.results .stop-btn { width: 100%; padding: 2px 0 4px; }
+    #app.results .stop::after { left: calc(50% - 7px); top: 0; width: 14px; height: 14px; }
+    #app.results .stop::before { right: calc(50% + 6px); width: calc(100% - 12px); top: 5px; height: var(--stroke); }
+    #app.results .stop-btn::before { content: ""; position: absolute; inset: 0; } /* the dot is clickable too */
 
-    .submit-btn:hover {
-      filter: brightness(1.08);
-    }
-
-    /* Pill toolbars */
-    .toolbar-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 14px;
-      font-size: 0.82rem;
-    }
-
-    #app.landing .toolbar-row {
-      justify-content: center;
-    }
-
-    .pill-group {
-      display: inline-flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 4px;
-    }
-
-    .pill-label {
-      color: var(--text-muted);
-      font-weight: 600;
-      margin-right: 4px;
-    }
-
-    .pill {
-      border: 1px solid var(--border);
-      background: var(--bg);
-      color: var(--text-muted);
-      border-radius: 6px;
-      padding: 3px 9px;
-      font-size: 0.8rem;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.12s ease;
-    }
-
-    .pill:hover {
-      background: var(--surface-hover);
-      color: var(--text);
-    }
-
-    .pill.active {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #ffffff;
-    }
-
-    .pill.mode-pill.active {
-      background: #e3a008;
-      border-color: #e3a008;
-      color: #111;
-    }
-
-    .pill.grep-pill.active {
-      background: var(--grep);
-      border-color: var(--grep);
-      color: #ffffff;
-    }
-
-    .header-actions {
-      margin-left: auto;
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      color: var(--text-muted);
-      font-size: 0.82rem;
-    }
-
-    #app.landing .header-actions {
-      margin-left: 0;
-    }
-
-    /* Landing extras */
-    .landing-extras {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 12px;
-      margin-top: 6px;
-      text-align: center;
-    }
-
-    .examples {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 8px;
-      align-items: center;
-      font-size: 0.84rem;
-      color: var(--text-muted);
-    }
-
-    .example-chip {
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--text);
-      font-family: var(--font-mono);
-      font-size: 0.8rem;
-      padding: 4px 10px;
-      border-radius: 8px;
-      cursor: pointer;
-    }
-
-    .example-chip:hover {
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-
-    .stats-line {
-      color: var(--text-muted);
-      font-size: 0.84rem;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-      justify-content: center;
-    }
-
-    /* Main split workspace */
-    .workspace {
-      display: none;
-      flex: 1;
-      min-height: 0;
-    }
-
+    .workspace { display: none; flex: 1; min-height: 0; }
     #app.results .workspace {
       display: grid;
-      grid-template-columns: minmax(340px, 58%) minmax(280px, 42%);
-      height: calc(100vh - 114px);
+      grid-template: minmax(0, 1fr) / minmax(0, 11fr) minmax(0, 9fr);
     }
+    #app.results:is(.no-preview, .no-hits) .workspace { grid-template-columns: minmax(0, 1fr); }
+    #app:is(.no-preview, .no-hits) .preview-pane { display: none; }
 
-    @media (max-width: 920px) {
-      #app.results .workspace {
-        grid-template-columns: 1fr;
-        grid-template-rows: 1fr 42%;
-      }
-    }
-
-    .results-pane {
-      overflow-y: auto;
-      border-right: 1px solid var(--border);
-      padding: 8px 10px;
-    }
-
+    .results-pane { display: flex; flex-direction: column; min-height: 0; }
     .results-meta {
       display: flex;
-      justify-content: space-between;
+      flex-wrap: wrap;
       align-items: center;
-      padding: 4px 8px 8px;
-      font-size: 0.8rem;
-      color: var(--text-muted);
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 6px;
+      gap: 4px 16px;
+      padding: 8px 20px 10px;
+      color: var(--ink-soft);
     }
-
-    .hit-list {
-      list-style: none;
-      margin: 0;
-      padding: 0;
-    }
+    .legend { display: flex; flex-wrap: wrap; gap: 0 4px; margin-left: auto; }
+    .legend button { border: 0; background: none; padding: 4px 6px; color: var(--ink-soft); }
+    .legend button:hover { color: var(--ink); }
+    .hit-list { list-style: none; margin: 0; padding: 0 12px 16px; overflow-y: auto; flex: 1; }
 
     .hit-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 7px 10px;
+      position: relative;
+      padding: 6px 8px;
       border-radius: 8px;
       cursor: pointer;
-      font-family: var(--font-mono);
-      font-size: 0.86rem;
-      line-height: 1.35;
-      border: 1px solid transparent;
+      font-family: var(--mono);
     }
-
-    .hit-row:hover {
-      background: var(--surface-hover);
-    }
-
-    .hit-row.selected {
-      background: var(--selected-bg);
-      border-color: var(--accent);
-    }
-
-    .hit-row.noisy {
-      opacity: 0.72;
-    }
-
-    .hit-row.selected.noisy {
-      opacity: 1;
-    }
-
-    .badge {
-      font-size: 0.7rem;
-      font-weight: 800;
-      padding: 1px 6px;
-      border-radius: 4px;
-      min-width: 44px;
-      text-align: center;
-      flex-shrink: 0;
-      letter-spacing: 0.02em;
-    }
-    .badge-DIR  { background: #1d4ed8; color: #fff; }
-    .badge-CONF { background: #b45309; color: #fff; }
-    .badge-BIN  { background: #15803d; color: #fff; }
-    .badge-SCR  { background: #0f766e; color: #fff; }
-    .badge-LIB  { background: #7e22ce; color: #fff; }
-    .badge-CODE { background: #0369a1; color: #fff; }
-    .badge-DOC  { background: #475569; color: #fff; }
-    .badge-LOG  { background: #b91c1c; color: #fff; }
-    .badge-ARC  { background: #9a3412; color: #fff; }
-    .badge-MED  { background: #be185d; color: #fff; }
-    .badge-LINK { background: #0e7490; color: #fff; }
-    .badge-FILE { background: #52525b; color: #fff; }
-
-    .hit-main {
-      flex: 1;
-      min-width: 0;
+    .hit-row:hover { background: var(--mist); }
+    .hit-row.selected { background: var(--mist-strong); }
+    .hit-path { display: flex; align-items: baseline; gap: 14px; white-space: nowrap; }
+    .hit-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 700; padding-bottom: 2px; }
+    .hit-dir { /* cut at the start: the last directories say the most */
+      flex: 1 1 0;
+      min-width: 25%;
       overflow: hidden;
       text-overflow: ellipsis;
-      white-space: nowrap;
+      direction: rtl;
+      text-align: left;
+      color: var(--ink-soft);
     }
+    .hit-type { font-family: var(--sans); color: var(--ink-soft); }
+    .hit-row.noisy .hit-name { font-weight: 400; color: var(--ink-soft); }
+    .hit-text { display: flex; gap: 12px; white-space: nowrap; font-size: 14px; }
+    .hit-text .num { flex: 0 0 5ch; text-align: right; color: var(--ink-soft); }
+    .hit-text .txt { overflow: hidden; text-overflow: ellipsis; padding-bottom: 2px; }
+    .hit-actions { position: absolute; right: 6px; top: 4px; display: none; gap: 4px; padding-left: 8px; background: inherit; }
+    .hit-row:hover .hit-actions, .hit-row.selected .hit-actions { display: flex; }
+    .hit-actions .btn { padding: 2px 10px; background: var(--paper); font-family: var(--sans); }
 
-    .hit-dir {
-      color: var(--text-muted);
-    }
+    .empty-state { padding: 24px 20px; max-width: 48ch; }
+    .empty-state p { margin: 0 0 12px; }
 
-    .hit-name {
-      color: var(--text);
-      font-weight: 600;
-    }
+    .preview-pane { min-height: 0; display: flex; flex-direction: column; background: var(--mist); border-top-left-radius: 16px; overflow: hidden; }
+    .preview-header { padding: 14px 20px 12px; }
+    .preview-title-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+    #preview-title { margin: 0; min-width: 0; font: 700 17px/1.3 var(--mono); color: var(--ink); overflow-wrap: anywhere; }
+    .preview-actions { display: flex; gap: 6px; }
+    .preview-pane .btn { background: var(--mist-strong); }
+    .preview-pane .btn:hover { background: var(--ink); color: var(--paper); }
+    #preview-meta { margin-top: 4px; color: var(--ink-soft); overflow-wrap: anywhere; }
+    #preview-meta .path { font-family: var(--mono); }
+    .match-nav { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+    #match-count { margin-right: 6px; font-weight: 600; }
+    .preview-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 8px 20px; font: 400 14px/1.5 var(--mono); }
+    .preview-body:focus-visible { outline-offset: -3px; }
+    .preview-line { padding: 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 4px; }
+    .preview-line.numbered { display: flex; gap: 14px; }
+    .preview-line .num { flex: 0 0 5ch; text-align: right; color: var(--ink-soft); user-select: none; }
+    .preview-line .txt { flex: 1; min-width: 0; }
+    .preview-line.hl-line { background: var(--content-tint); }
 
-    .hl {
-      background: var(--hl-bg);
-      color: var(--hl-fg);
-      border-radius: 2px;
-      padding: 0 1px;
-      font-weight: 800;
-    }
-
-    .hit-grep {
-      color: var(--text-muted);
-      margin-left: 8px;
-      font-size: 0.8rem;
-    }
-
-    .hit-line-no {
-      color: var(--accent);
-      font-weight: 700;
-    }
-
-    .hit-kind {
-      font-family: var(--font-sans);
-      font-size: 0.7rem;
-      color: var(--text-muted);
-      border: 1px solid var(--border);
-      border-radius: 5px;
-      padding: 1px 7px;
-      flex-shrink: 0;
-    }
-
-    .row-btn,
-    .copy-btn {
-      border: 1px solid var(--border);
-      background: var(--bg);
-      color: var(--text-muted);
-      border-radius: 6px;
-      padding: 2px 7px;
-      font-size: 0.72rem;
-      font-family: var(--font-sans);
-      cursor: pointer;
-      opacity: 0;
-      flex-shrink: 0;
-    }
-
-    .hit-row:hover .row-btn,
-    .hit-row.selected .row-btn,
-    .hit-row:hover .copy-btn,
-    .hit-row.selected .copy-btn {
-      opacity: 1;
-    }
-
-    .row-btn:hover,
-    .copy-btn:hover {
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-
-    /* Preview pane */
-    .preview-pane {
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      background: var(--surface);
-    }
-
-    .preview-header {
-      padding: 12px 14px;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      font-family: var(--font-mono);
-      font-size: 0.8rem;
-      background: var(--bg);
-    }
-
-    .preview-title-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      font-family: var(--font-sans);
-      font-weight: 700;
-      font-size: 0.86rem;
-      color: var(--accent);
-      margin-bottom: 4px;
-    }
-
-    .preview-actions {
-      display: flex;
-      gap: 6px;
-      align-items: center;
-      flex-shrink: 0;
-    }
-
-    .preview-meta-line {
-      color: var(--text-muted);
-      word-break: break-all;
-    }
-
-    .preview-body {
-      flex: 1;
-      overflow: auto;
-      padding: 10px 14px;
-      font-family: var(--font-mono);
-      font-size: 0.82rem;
-      line-height: 1.48;
-      margin: 0;
-    }
-
-    .preview-line {
-      white-space: pre-wrap;
-      word-break: break-word;
-      padding: 1px 6px;
-      border-radius: 4px;
-    }
-
-    .preview-line.hl-line {
-      background: var(--hl-bg);
-      color: var(--hl-fg);
-      font-weight: 700;
-    }
-
-    .empty-state {
-      padding: 36px 20px;
-      text-align: center;
-      color: var(--text-muted);
-      font-size: 0.92rem;
-    }
-
-    /* Toast */
     #toast {
-      position: fixed;
-      bottom: 20px;
-      right: 20px;
-      background: var(--text);
-      color: var(--bg);
-      padding: 8px 14px;
-      border-radius: 8px;
-      font-size: 0.84rem;
-      font-weight: 600;
-      opacity: 0;
-      pointer-events: none;
-      transform: translateY(8px);
-      transition: opacity 0.18s ease, transform 0.18s ease;
-      z-index: 100;
+      position: fixed; left: 20px; bottom: 20px; z-index: 10; max-width: min(640px, calc(100vw - 40px));
+      padding: 10px 16px; border-radius: 10px;
+      background: var(--ink); color: var(--paper); font-weight: 600; overflow-wrap: anywhere;
+      opacity: 0; pointer-events: none; transition: opacity .15s;
     }
+    #toast.show { opacity: 1; }
 
-    #toast.show {
-      opacity: 1;
-      transform: translateY(0);
+    dialog { border: 0; border-radius: 16px; padding: 24px 28px; background: var(--paper); color: var(--ink); max-width: min(560px, calc(100vw - 32px)); }
+    dialog::backdrop { background: rgb(28 33 72 / .55); }
+    dialog h2 { font-size: 19px; font-weight: 800; color: var(--ink); }
+    dialog table { border-spacing: 0; margin-bottom: 20px; }
+    dialog td { padding: 4px 24px 4px 0; vertical-align: top; }
+    dialog td:first-child { font-family: var(--mono); white-space: nowrap; }
+
+    @media (max-width: 920px) {
+      #app.results .submit-btn { display: none; } /* results follow the typing */
+      #app.landing .controls { grid-template-columns: 1fr; }
+      #app.results .workspace { grid-template: minmax(0, 11fr) minmax(0, 9fr) / minmax(0, 1fr); }
+      #app.results:is(.no-preview, .no-hits) .workspace { grid-template-rows: minmax(0, 1fr); }
+      .preview-pane { border-top-right-radius: 16px; }
     }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
   </style>
 </head>
 <body>
   <div id="app" class="landing">
-    <header class="hero-header">
+    <header class="page-head">
       <div class="top-row">
-        <a class="wordmark" id="logo-btn" href="#top" title="Return to home (Esc)">
-          <img class="logo-full" src="/logo-full.svg" width="860" height="146" alt="flocate (fuzzy locate)">
+        <a class="wordmark" id="logo-btn" href="#top" title="Start over (Esc)">
+          <img class="logo-full" src="/logo-full.svg" width="860" height="146" alt="flocate, fuzzy locate">
           <img class="logo-short" src="/logo.svg" width="530" height="140" alt="flocate">
         </a>
-
         <form class="search-form" id="search-form" autocomplete="off">
-          <span class="search-icon" aria-hidden="true">&#8981;</span>
-          <label for="search-input" class="visually-hidden">Search files or grep content</label>
-          <input
-            id="search-input"
-            type="search"
-            placeholder="Search files, @conf, or /text to grep inside files..."
-            spellcheck="false"
-            autofocus
-          >
-          <span class="grep-tag" id="grep-tag">GREP</span>
-          <button type="button" class="icon-btn" id="clear-btn" title="Clear (Esc)" hidden>&#10005;</button>
-          <button type="submit" class="submit-btn">Search</button>
+          <label for="search-input" class="visually-hidden">Search for files</label>
+          <input id="search-input" type="search" placeholder="Part of a file name, roughly" spellcheck="false" autocapitalize="off" autofocus>
+          <button type="button" class="btn clear-btn" id="clear-btn" title="Start over (Esc)" hidden>Clear</button>
+          <button type="submit" class="btn submit-btn">Search</button>
         </form>
-      </div>
-
-      <p class="subtitle">Fast fuzzy file &amp; content search on localhost</p>
-
-      <div class="toolbar-row">
-        <div class="pill-group" id="type-pills" role="group" aria-label="File type filter">
-          <span class="pill-label">Type:</span>
-          <button type="button" class="pill active" data-type="all">1:All</button>
-          <button type="button" class="pill" data-type="dir">2:Dir</button>
-          <button type="button" class="pill" data-type="bin">3:Bin</button>
-          <button type="button" class="pill" data-type="conf">4:Conf</button>
-          <button type="button" class="pill" data-type="lib">5:Lib</button>
-          <button type="button" class="pill" data-type="script">6:Scr</button>
-          <button type="button" class="pill" data-type="doc">7:Doc</button>
-          <button type="button" class="pill" data-type="code">8:Code</button>
-        </div>
-
-        <div class="pill-group" id="mode-pills" role="group" aria-label="Match level">
-          <span class="pill-label">Mode:</span>
-          <button type="button" class="pill mode-pill" data-mode="exact" title="The whole name, with or without its extension">E:Exact</button>
-          <button type="button" class="pill mode-pill" data-mode="substring" title="The query anywhere in the name, without gaps">S:Substring</button>
-          <button type="button" class="pill mode-pill" data-mode="fuzzy" title="All letters in order, with gaps: minfil finds Min Fil.pdf">F:Fuzzy</button>
-          <button type="button" class="pill mode-pill active" data-mode="typo" title="Also misspelled words: ngnix finds nginx.conf">B:Broad</button>
-        </div>
-
-        <div class="pill-group">
-          <button type="button" class="pill grep-pill" id="grep-toggle-btn" title="Toggle content grep (Ctrl+G)">/ Grep</button>
-        </div>
-
-        <div class="header-actions">
-          <button type="button" class="pill" id="reindex-btn" title="Run incremental index update">Reindex</button>
+        <div class="top-actions">
+          <button type="button" class="btn" data-reindex title="Find new, changed and removed files">Update index</button>
+          <button type="button" class="btn" data-keys>Shortcuts</button>
         </div>
       </div>
 
-      <div class="landing-extras">
-        <div class="examples">
-          <span>Try:</span>
-          <button type="button" class="example-chip" data-example="ngnix">ngnix</button>
-          <button type="button" class="example-chip" data-example="etc conf">etc conf</button>
-          <button type="button" class="example-chip" data-example="@lib ssl">@lib ssl</button>
-          <button type="button" class="example-chip" data-example="@conf /listen">@conf /listen</button>
+      <div class="controls">
+        <div class="filters" id="type-pills" role="group" aria-label="File types">
+          <button type="button" class="filter active" data-type="all" title="Alt+1">All types</button>
+          <button type="button" class="filter" data-type="dir" title="@dir, Alt+2">Folders</button>
+          <button type="button" class="filter" data-type="bin" title="@bin, Alt+3">Programs</button>
+          <button type="button" class="filter" data-type="conf" title="@conf, Alt+4">Config</button>
+          <button type="button" class="filter" data-type="lib" title="@lib, Alt+5">Libraries</button>
+          <button type="button" class="filter" data-type="script" title="@script, Alt+6">Scripts</button>
+          <button type="button" class="filter" data-type="doc" title="@doc, Alt+7">Documents</button>
+          <button type="button" class="filter" data-type="code" title="@code, Alt+8">Code</button>
+          <button type="button" class="filter" id="grep-toggle-btn" title="Search for text inside the files (Ctrl+G)">Inside files</button>
         </div>
-        <div class="stats-line" id="landing-stats">Loading index info…</div>
+
+        <section aria-labelledby="mode-heading">
+          <h2 class="only-landing" id="mode-heading">How closely names must match</h2>
+          <ol class="scale" id="mode-scale">
+            <li class="stop" data-mode="exact">
+              <button type="button" class="stop-btn" title="The whole name, with or without its extension (Alt+E)">Exact</button>
+              <button type="button" class="example only-landing k-exact" data-example="nginx"><b>nginx</b><i>finds</i><span class="hl">nginx</span>.conf</button>
+            </li>
+            <li class="stop" data-mode="substring">
+              <button type="button" class="stop-btn" title="The query anywhere in the name, without gaps (Alt+S)">Substring</button>
+              <button type="button" class="example only-landing k-substring" data-example="nginx"><b>nginx</b><i>finds</i>my_<span class="hl">nginx</span>.txt</button>
+            </li>
+            <li class="stop" data-mode="fuzzy">
+              <button type="button" class="stop-btn" title="All letters in order, with gaps between them (Alt+F)">Fuzzy</button>
+              <button type="button" class="example only-landing k-fuzzy" data-example="mcf"><b>mcf</b><i>finds</i><span class="hl">M</span>y<span class="hl">C</span>onfig<span class="hl">F</span>ile.rs</button>
+            </li>
+            <li class="stop" data-mode="typo">
+              <button type="button" class="stop-btn" title="Misspelled words too (Alt+B)">Broad</button>
+              <button type="button" class="example only-landing k-typo" data-example="ngnix"><b>ngnix</b><i>finds</i><span class="hl">nginx</span>.conf</button>
+            </li>
+          </ol>
+        </section>
+
+        <section class="only-landing" aria-labelledby="syntax-heading">
+          <h2 id="syntax-heading">Type these in the search field</h2>
+          <dl class="syntax">
+            <div><dt><button type="button" class="example" data-example="ssh @conf"><b>ssh @conf</b></button></dt><dd>only config files</dd></div>
+            <div><dt><button type="button" class="example" data-example="ssh !old"><b>ssh !old</b></button></dt><dd>leave out names with “old”</dd></div>
+            <div><dt><button type="button" class="example" data-example="etc host"><b>etc host</b></button></dt><dd>words from the folder and the name</dd></div>
+            <div><dt><button type="button" class="example" data-example="@conf /listen"><b>@conf /listen</b></button></dt><dd>the text “listen” inside config files</dd></div>
+          </dl>
+        </section>
+      </div>
+
+      <div class="status-row only-landing">
+        <span id="landing-stats">Reading the index…</span>
+        <button type="button" class="btn" data-reindex title="Find new, changed and removed files">Update index</button>
+        <button type="button" class="btn" data-keys>Keyboard shortcuts</button>
       </div>
     </header>
 
     <main class="workspace">
       <section class="results-pane" aria-label="Search results">
         <div class="results-meta">
-          <span id="results-summary">0 matches</span>
-          <span>&uarr;&darr; navigate &middot; Alt+&uarr;&darr; jump tier &middot; Enter copy &middot; Ctrl+E edit</span>
+          <span id="results-summary" role="status"></span>
+          <div class="legend" id="tier-legend" role="group" aria-label="Go to the first result of a kind"></div>
+          <button type="button" class="btn" id="preview-show-btn" title="F2" hidden>Show preview</button>
         </div>
         <ul class="hit-list" id="hit-list"></ul>
-        <div class="empty-state" id="empty-state" hidden>No matches found.</div>
+        <div class="empty-state" id="empty-state" hidden></div>
       </section>
 
       <aside class="preview-pane" aria-label="File preview">
-        <div class="preview-header" id="preview-header">
+        <div class="preview-header">
           <div class="preview-title-row">
-            <span id="preview-title">Preview</span>
+            <h2 id="preview-title"></h2>
             <div class="preview-actions">
-              <button type="button" class="pill" id="preview-open-btn" hidden title="Open in graphical editor (Ctrl+E)">Open in editor</button>
-              <button type="button" class="pill" id="preview-copy-btn" hidden>Copy path</button>
+              <button type="button" class="btn" id="preview-open-btn" title="Ctrl+E" hidden>Open in editor</button>
+              <button type="button" class="btn" id="preview-copy-btn" title="Enter" hidden>Copy path</button>
+              <button type="button" class="btn" id="preview-hide-btn" title="F2">Hide</button>
             </div>
           </div>
           <div id="preview-meta"></div>
+          <div class="match-nav" id="match-nav" hidden>
+            <span id="match-count" role="status"></span>
+            <button type="button" class="btn" id="match-prev-btn" title="Alt+P">Previous</button>
+            <button type="button" class="btn" id="match-next-btn" title="Alt+N">Next</button>
+          </div>
         </div>
-        <div class="preview-body" id="preview-body">
-          <div class="empty-state">Select a result to preview metadata and contents.</div>
-        </div>
+        <div class="preview-body" id="preview-body" tabindex="0" role="region" aria-label="File contents"></div>
       </aside>
     </main>
   </div>
+
+  <dialog id="keys-dialog" aria-labelledby="keys-heading">
+    <h2 id="keys-heading">Keyboard shortcuts</h2>
+    <table>
+      <tr><td>↑ ↓</td><td>Choose a result</td></tr>
+      <tr><td>Alt+↑ Alt+↓</td><td>Go to results that match more or less closely</td></tr>
+      <tr><td>Enter</td><td>Copy the path</td></tr>
+      <tr><td>Ctrl+E</td><td>Open in editor</td></tr>
+      <tr><td>Alt+N Alt+P</td><td>Next or previous match in the file</td></tr>
+      <tr><td>n N</td><td>The same, when the file contents are focused</td></tr>
+      <tr><td>Ctrl+G</td><td>Search inside files</td></tr>
+      <tr><td>Alt+1 to Alt+8</td><td>Choose file types</td></tr>
+      <tr><td>Alt+E S F B</td><td>Choose Exact, Substring, Fuzzy or Broad</td></tr>
+      <tr><td>F2</td><td>Show or hide the preview</td></tr>
+      <tr><td>Esc</td><td>Start over</td></tr>
+    </table>
+    <form method="dialog"><button class="btn">Close</button></form>
+  </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
 
@@ -782,6 +460,8 @@
       selected: -1,
       searchAbort: null,
       previewAbort: null,
+      hitsQuery: "", // the query that gave `hits`
+      preview: null, // the file shown: hit, matches, current, first and last loaded line, count
       debounceTimer: null,
       stats: null,
     };
@@ -791,7 +471,7 @@
     const input = document.getElementById("search-input");
     const clearBtn = document.getElementById("clear-btn");
     const grepToggleBtn = document.getElementById("grep-toggle-btn");
-    const reindexBtn = document.getElementById("reindex-btn");
+    const reindexBtns = document.querySelectorAll("[data-reindex]");
     const landingStats = document.getElementById("landing-stats");
     const hitList = document.getElementById("hit-list");
     const emptyState = document.getElementById("empty-state");
@@ -801,9 +481,20 @@
     const previewBody = document.getElementById("preview-body");
     const previewOpenBtn = document.getElementById("preview-open-btn");
     const previewCopyBtn = document.getElementById("preview-copy-btn");
+    const matchNav = document.getElementById("match-nav");
+    const matchCount = document.getElementById("match-count");
+    const matchPrevBtn = document.getElementById("match-prev-btn");
+    const matchNextBtn = document.getElementById("match-next-btn");
+    const tierLegend = document.getElementById("tier-legend");
+    const previewShowBtn = document.getElementById("preview-show-btn");
+    const keysDialog = document.getElementById("keys-dialog");
     const toastEl = document.getElementById("toast");
 
     const TYPE_ORDER = ["all", "dir", "bin", "conf", "lib", "script", "doc", "code"];
+    const TYPE_NAMES = {
+      DIR: "folder", LINK: "link", BIN: "program", CONF: "config", LIB: "library", SCR: "script",
+      LOG: "log", CODE: "code", DOC: "document", ARC: "archive", MED: "media",
+    };
     const MODE_ORDER = ["exact", "substring", "fuzzy", "typo"];
 
     function showToast(msg) {
@@ -816,7 +507,7 @@
     async function copyPath(path) {
       try {
         await navigator.clipboard.writeText(path);
-        showToast("Copied: " + path);
+        showToast("Copied " + path);
       } catch {
         showToast(path);
       }
@@ -828,7 +519,9 @@
         return;
       }
       const params = new URLSearchParams({ id: String(hit.id) });
-      if (hit.line_no) params.set("line", String(hit.line_no));
+      const shown = state.preview && state.preview.hit === hit ? currentMatchLine() : null;
+      const line = shown || hit.line_no;
+      if (line) params.set("line", String(line));
       try {
         const res = await fetch("/api/open?" + params.toString(), {
           method: "POST",
@@ -836,12 +529,12 @@
         });
         const data = await res.json();
         if (res.ok && data.ok) {
-          showToast(`Opened with ${data.editor}: ${hit.name}`);
+          showToast(`Opened ${hit.name} in ${data.editor}`);
         } else {
-          showToast(data.error || "Failed to open editor");
+          showToast(data.error || "The editor could not be opened.");
         }
       } catch {
-        showToast("Failed to open editor");
+        showToast("The editor could not be opened.");
       }
     }
 
@@ -918,13 +611,18 @@
       clearBtn.hidden = state.q.length === 0;
 
       const activeTypes = activeInlineTypes(state.q);
-      document.querySelectorAll("#type-pills .pill").forEach((btn) => {
+      grepToggleBtn.setAttribute("aria-pressed", isGrep);
+      document.querySelectorAll("#type-pills [data-type]").forEach((btn) => {
         const t = btn.dataset.type;
         const isActive = t === "all" ? activeTypes.size === 0 : activeTypes.has(t);
         btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-pressed", isActive);
       });
-      document.querySelectorAll("#mode-pills .pill").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.mode === state.mode);
+      const level = MODE_ORDER.indexOf(state.mode);
+      document.querySelectorAll("#mode-scale .stop").forEach((stop, i) => {
+        stop.classList.toggle("on", i <= level);
+        stop.classList.toggle("current", i === level);
+        stop.querySelector(".stop-btn").setAttribute("aria-pressed", i === level);
       });
 
       const isLanding = !state.hasSubmitted;
@@ -937,17 +635,16 @@
         const res = await fetch("/api/stats");
         const data = await res.json();
         state.stats = data;
-        reindexBtn.hidden = !data.can_reindex;
+        reindexBtns.forEach((btn) => { btn.hidden = !data.can_reindex; });
         if (!data.ready) {
-          landingStats.textContent = "No index found yet at " + data.db_path + " — click Reindex to build it.";
+          landingStats.textContent = "There is no index yet. Update the index to make your files searchable.";
           return;
         }
         const count = Number(data.entry_count).toLocaleString();
-        const dirs = Number(data.dir_count).toLocaleString();
         landingStats.textContent =
-          `${count} entries across ${dirs} directories (${data.size_human}) · updated ${data.updated} · ${data.scope}`;
+          `${count} files and folders in the ${data.scope}, updated ${data.updated}.`;
       } catch {
-        landingStats.textContent = "Unable to connect to local flocate server.";
+        landingStats.textContent = "flocate is not running. Start it again with flocate --web.";
       }
     }
 
@@ -978,7 +675,7 @@
         mode: state.mode,
       });
 
-      resultsSummary.textContent = hasContentSlash(state.q) ? "Grepping files…" : "Searching…";
+      resultsSummary.textContent = hasContentSlash(state.q) ? "Searching inside files…" : "Searching…";
 
       try {
         const res = await fetch("/api/search?" + params.toString(), { signal: controller.signal });
@@ -989,17 +686,25 @@
           state.hits = [];
           state.selected = -1;
           renderHits();
+          emptyState.hidden = true;
           resultsSummary.textContent = data.error;
           return;
         }
 
         state.hits = data.hits || [];
+        state.hitsQuery = params.get("q");
         state.selected = state.hits.length > 0 ? 0 : -1;
 
-        const total = Number(data.total_matches || 0).toLocaleString();
-        let summary = `${total} matches (${Number(data.elapsed_ms || 0).toFixed(1)} ms)`;
-        if (data.files_scanned !== null && data.files_scanned !== undefined) {
-          summary += ` · ${Number(data.files_scanned).toLocaleString()} files read`;
+        const total = Number(data.total_matches || 0);
+        const ms = Number(data.elapsed_ms || 0).toFixed(1);
+        const read = data.files_scanned;
+        let summary = `${total.toLocaleString()} ${total === 1 ? "match" : "matches"} in ${ms} ms`;
+        if (data.limited) {
+          summary = `The first ${total.toLocaleString()} files found with the text, ${ms} ms`;
+        } else if (read !== null && read !== undefined) {
+          summary = `${total.toLocaleString()} of ${Number(read).toLocaleString()} files read contain the text, ${ms} ms`;
+        } else if (total > state.hits.length) {
+          summary += `, showing the first ${state.hits.length}`;
         }
         resultsSummary.textContent = summary;
 
@@ -1011,7 +716,7 @@
         }
       } catch (err) {
         if (err.name !== "AbortError") {
-          resultsSummary.textContent = "Search error.";
+          resultsSummary.textContent = "The search failed. Check that flocate --web is still running.";
         }
       }
     }
@@ -1036,9 +741,94 @@
       }
     }
 
+    function element(tag, className, text) {
+      const el = document.createElement(tag);
+      if (className) el.className = className;
+      if (text !== undefined) el.textContent = text;
+      return el;
+    }
+
+    function actionButton(label, title, action) {
+      const btn = element("button", "btn", label);
+      btn.type = "button";
+      btn.title = title;
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        action();
+      });
+      return btn;
+    }
+
+    // Mark the text of the content search, e.g. `listen` for `@conf /listen`.
+    function renderContentMatches(container, text) {
+      const needle = splitAtGrep(state.hitsQuery).grep.slice(1).trim().toLowerCase();
+      const lower = text.toLowerCase();
+      let pos = 0;
+      // Some letters change length in lower case, and then the positions would be wrong.
+      if (needle && lower.length === text.length) {
+        for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, pos)) {
+          container.append(text.slice(pos, at), element("span", "hl", text.slice(at, at + needle.length)));
+          pos = at + needle.length;
+        }
+      }
+      container.append(text.slice(pos));
+    }
+
+    // The kinds of matches among the results, in the same colors. Choosing one goes to its first result.
+    function renderLegend() {
+      const kinds = new Map();
+      state.hits.forEach((hit, idx) => {
+        if (!kinds.has(hit.kind)) kinds.set(hit.kind, { idx, tier: hit.tier });
+      });
+      const sorted = [...kinds].sort((a, b) => a[1].tier - b[1].tier);
+      tierLegend.replaceChildren(...sorted.map(([kind, { idx }]) => {
+        const btn = element("button", "k-" + kind.toLowerCase());
+        btn.type = "button";
+        btn.title = `Go to the first ${kind.toLowerCase()} match`;
+        btn.appendChild(element("span", "hl", kind));
+        btn.addEventListener("click", () => selectHit(idx));
+        return btn;
+      }));
+    }
+
+    function renderEmptyState() {
+      emptyState.hidden = state.hits.length > 0 || !state.hasSubmitted;
+      if (emptyState.hidden) return;
+      const { before, grep } = splitAtGrep(state.q);
+      emptyState.replaceChildren(
+        element("p", "", grep ? `No file contains “${grep.slice(1).trim()}”.` : `No name matches “${before}”.`)
+      );
+      const suggest = (label, action) => {
+        const btn = element("button", "btn", label);
+        btn.type = "button";
+        btn.addEventListener("click", action);
+        emptyState.append(btn, " ");
+      };
+      if (activeInlineTypes(state.q).size > 0) suggest("Search all types", () => toggleTypeInQuery("all"));
+      if (state.mode !== "typo") suggest("Allow misspellings", () => setMode("typo"));
+      if (emptyState.children.length === 1) {
+        emptyState.append(element("p", "", "Use fewer letters, or update the index if the file is new."));
+      }
+    }
+
+    function setMode(mode) {
+      state.mode = mode;
+      input.focus();
+      scheduleSearch(true);
+    }
+
+    function togglePreview(show = app.classList.contains("no-preview")) {
+      app.classList.toggle("no-preview", !show);
+      previewShowBtn.hidden = show;
+      if (show) revealMatch(); // scrolling does not work while it is hidden
+    }
+
     function renderHits() {
       hitList.replaceChildren();
-      emptyState.hidden = state.hits.length > 0;
+      hitList.hidden = state.hits.length === 0;
+      app.classList.toggle("no-hits", state.hits.length === 0);
+      renderLegend();
+      renderEmptyState();
 
       const frag = document.createDocumentFragment();
       state.hits.forEach((hit, idx) => {
@@ -1048,66 +838,31 @@
         if (hit.noise >= 2) li.classList.add("noisy");
         li.dataset.idx = String(idx);
 
-        const badge = document.createElement("span");
-        badge.className = "badge badge-" + (hit.badge || "FILE");
-        badge.textContent = hit.badge || "FILE";
-        li.appendChild(badge);
+        li.classList.add("k-" + hit.kind.toLowerCase());
+        li.title = hit.path;
 
-        const main = document.createElement("span");
-        main.className = "hit-main";
+        const row = element("div", "hit-path");
+        const name = element("span", "hit-name");
+        renderHighlightedName(name, hit.name, hit.highlights);
+        const dir = element("span", "hit-dir");
+        dir.appendChild(element("bdi", "", hit.dir.length > 1 ? hit.dir.replace(/\/$/, "") : hit.dir));
+        row.append(name, dir, element("span", "hit-type", TYPE_NAMES[hit.badge] || ""));
+        li.appendChild(row);
 
-        const dirSpan = document.createElement("span");
-        dirSpan.className = "hit-dir";
-        dirSpan.textContent = hit.dir;
-        main.appendChild(dirSpan);
-
-        const nameSpan = document.createElement("span");
-        nameSpan.className = "hit-name";
-        renderHighlightedName(nameSpan, hit.name, hit.highlights);
-        main.appendChild(nameSpan);
-
-        if (hit.line_no !== null && hit.line_no !== undefined) {
-          const ln = document.createElement("span");
-          ln.className = "hit-line-no";
-          ln.textContent = ":" + hit.line_no;
-          main.appendChild(ln);
-
-          if (hit.snippet) {
-            const snip = document.createElement("span");
-            snip.className = "hit-grep";
-            snip.textContent = hit.snippet;
-            main.appendChild(snip);
-          }
+        if (hit.line_no) {
+          const text = element("div", "hit-text k-content");
+          const txt = element("span", "txt");
+          renderContentMatches(txt, hit.snippet || "");
+          text.append(element("span", "num", hit.line_no), txt);
+          li.appendChild(text);
         }
-        li.appendChild(main);
 
-        const kind = document.createElement("span");
-        kind.className = "hit-kind";
-        kind.textContent = hit.line_no ? "Grep" : hit.kind;
-        li.appendChild(kind);
-
+        const actions = element("div", "hit-actions");
         if (hit.badge !== "DIR") {
-          const openBtn = document.createElement("button");
-          openBtn.type = "button";
-          openBtn.className = "row-btn";
-          openBtn.textContent = "Open";
-          openBtn.title = "Open in graphical editor (Ctrl+E)";
-          openBtn.addEventListener("click", (ev) => {
-            ev.stopPropagation();
-            openInEditor(hit);
-          });
-          li.appendChild(openBtn);
+          actions.appendChild(actionButton("Open", "Open in editor (Ctrl+E)", () => openInEditor(hit)));
         }
-
-        const copyBtn = document.createElement("button");
-        copyBtn.type = "button";
-        copyBtn.className = "copy-btn";
-        copyBtn.textContent = "Copy";
-        copyBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          copyPath(hit.path);
-        });
-        li.appendChild(copyBtn);
+        actions.appendChild(actionButton("Copy", "Copy the path (Enter)", () => copyPath(hit.path)));
+        li.appendChild(actions);
 
         li.addEventListener("click", () => selectHit(idx));
         li.addEventListener("dblclick", () => copyPath(hit.path));
@@ -1157,24 +912,27 @@
     }
 
     function clearPreview() {
-      previewTitle.textContent = "Preview";
+      if (state.previewAbort) state.previewAbort.abort();
+      state.preview = null;
+      updateMatchNav();
       previewOpenBtn.hidden = true;
       previewCopyBtn.hidden = true;
       previewMeta.replaceChildren();
       previewBody.replaceChildren();
-      const empty = document.createElement("div");
-      empty.className = "empty-state";
-      empty.textContent = "Select a result to preview metadata and contents.";
-      previewBody.appendChild(empty);
+      previewTitle.textContent = "";
     }
 
-    async function loadPreview(hit) {
+    async function fetchPreview(hit, extra, signal) {
+      const params = new URLSearchParams({ id: String(hit.id), q: state.hitsQuery, ...extra });
+      const res = await fetch("/api/preview?" + params.toString(), { signal });
+      return res.json();
+    }
+
+    // Load a file at `line`, or at its first match.
+    async function loadPreview(hit, line = hit.line_no) {
       if (state.previewAbort) state.previewAbort.abort();
       const controller = new AbortController();
       state.previewAbort = controller;
-
-      const params = new URLSearchParams({ id: String(hit.id) });
-      if (hit.line_no) params.set("line", String(hit.line_no));
 
       previewCopyBtn.hidden = false;
       previewCopyBtn.onclick = () => copyPath(hit.path);
@@ -1187,38 +945,161 @@
       }
 
       try {
-        const res = await fetch("/api/preview?" + params.toString(), { signal: controller.signal });
-        const data = await res.json();
+        const data = await fetchPreview(hit, line ? { line: String(line) } : {}, controller.signal);
         if (controller.signal.aborted) return;
 
-        previewTitle.textContent = data.title || "Preview";
-        previewMeta.replaceChildren();
-        (data.metadata || []).forEach((line) => {
-          const div = document.createElement("div");
-          div.className = "preview-meta-line";
-          div.textContent = line;
-          previewMeta.appendChild(div);
-        });
+        const lines = data.lines || [];
+        const matches = data.matches || [];
+        state.preview = {
+          hit,
+          matches,
+          current: Math.max(0, matches.indexOf(line)),
+          first: data.first_line,
+          last: data.first_line ? data.first_line + lines.length - 1 : 0,
+          count: data.line_count || 0,
+          loading: false,
+        };
 
-        previewBody.replaceChildren();
-        const frag = document.createDocumentFragment();
-        let hlEl = null;
-        (data.lines || []).forEach((line, idx) => {
-          const div = document.createElement("div");
-          div.className = "preview-line";
-          if (data.highlight_line === idx) {
-            div.classList.add("hl-line");
-            hlEl = div;
-          }
-          div.textContent = line;
-          frag.appendChild(div);
-        });
-        previewBody.appendChild(frag);
-        if (hlEl) hlEl.scrollIntoView({ block: "center" });
+        previewTitle.textContent = hit.name;
+        // "Type: CONF  |  Mode: -rw-r--r-- (0644)" and so on; the path is shown from the hit.
+        const facts = (data.metadata || []).slice(1).flatMap((l) => l.split("  |  "))
+          .map((fact) => fact.match(/^(\w+):\s+(.*)$/))
+          .filter((m) => m && m[1] !== "Type")
+          .map(([, key, value]) => (key === "Modified" ? "changed " + value : value));
+        facts.unshift(TYPE_NAMES[hit.badge] || "file");
+        if (data.truncated) facts.push("showing the first 2 MiB");
+        previewMeta.replaceChildren(element("div", "path", hit.dir), element("div", "", facts.join(", ")));
+        if (data.error) lines.push(data.error);
+        previewBody.replaceChildren(previewLines(lines, data.first_line));
+        previewBody.scrollTop = 0;
+        updateMatchNav();
+        const current = currentMatchLine();
+        // The file has changed since the search, and its first match is in another part.
+        if (!revealMatch() && current && current !== line) loadPreview(hit, current);
       } catch (err) {
         if (err.name !== "AbortError") {
-          previewBody.textContent = "Preview unavailable.";
+          state.preview = null;
+          updateMatchNav();
+          previewBody.replaceChildren(previewLines(["The file could not be read."], null));
         }
+      }
+    }
+
+    // Lines of text, numbered from `first` unless it is null (directories and messages).
+    function previewLines(lines, first) {
+      const frag = document.createDocumentFragment();
+      const matches = new Set(state.preview ? state.preview.matches : []);
+      lines.forEach((line, idx) => {
+        const div = document.createElement("div");
+        div.className = "preview-line";
+        if (first) {
+          const no = first + idx;
+          div.classList.add("numbered");
+          div.classList.add("k-content");
+          const num = document.createElement("span");
+          num.className = "num";
+          num.textContent = no;
+          const txt = document.createElement("span");
+          txt.className = "txt";
+          if (matches.has(no)) renderContentMatches(txt, line);
+          else txt.textContent = line;
+          div.append(num, txt);
+        } else {
+          div.textContent = line;
+        }
+        frag.appendChild(div);
+      });
+      return frag;
+    }
+
+    function currentMatchLine() {
+      const p = state.preview;
+      return p && p.matches.length > 0 ? p.matches[p.current] : null;
+    }
+
+    function updateMatchNav() {
+      const p = state.preview;
+      const count = p ? p.matches.length : 0;
+      matchNav.hidden = count === 0;
+      if (count === 0) {
+        matchCount.textContent = "";
+        return;
+      }
+      matchCount.textContent = `Match ${p.current + 1} of ${count}, line ${currentMatchLine()}`;
+      matchPrevBtn.hidden = matchNextBtn.hidden = count < 2;
+    }
+
+    // Mark the current match and scroll to it, if its line is loaded.
+    function revealMatch() {
+      const p = state.preview;
+      const line = currentMatchLine();
+      const old = previewBody.querySelector(".hl-line");
+      if (old) old.classList.remove("hl-line");
+      if (!line || line < p.first || line > p.last) return false;
+      const el = previewBody.children[line - p.first];
+      el.classList.add("hl-line");
+      const box = previewBody.getBoundingClientRect();
+      const pos = el.getBoundingClientRect();
+      if (pos.top < box.top || pos.bottom > box.bottom) el.scrollIntoView({ block: "center" });
+      return true;
+    }
+
+    // Go to the next or previous match in the file, starting over at the ends.
+    function stepMatch(forward) {
+      const p = state.preview;
+      if (!p || p.matches.length === 0) {
+        showToast(hasContentSlash(state.q) ? "No matches in the preview." : "Add /text to search inside files.");
+        return;
+      }
+      if (p.hit !== state.hits[state.selected]) return; // another file is being loaded
+      const count = p.matches.length;
+      p.current = (p.current + (forward ? 1 : count - 1)) % count;
+      updateMatchNav();
+      togglePreview(true);
+      if (revealMatch()) {
+        // Stop an earlier step that is still loading, or it would move the match again.
+        state.previewAbort.abort();
+        state.previewAbort = new AbortController();
+      } else {
+        loadPreview(p.hit, currentMatchLine());
+      }
+    }
+
+    // Load more of a long file when scrolling near the end of what is shown.
+    async function extendPreview() {
+      const p = state.preview;
+      if (!p || !p.first || p.loading) return;
+      const rest = previewBody.scrollHeight - previewBody.scrollTop - previewBody.clientHeight;
+      const down = rest < 600 && p.last < p.count;
+      const up = !down && previewBody.scrollTop < 600 && p.first > 1;
+      if (!down && !up) return;
+      p.loading = true;
+      try {
+        const from = down ? p.last + 1 : Math.max(1, p.first - 500);
+        const data = await fetchPreview(p.hit, { from: String(from) }, state.previewAbort.signal);
+        if (state.preview !== p) return;
+        const lines = data.lines || [];
+        if (data.first_line !== from || lines.length < (down ? 1 : p.first - from)) {
+          loadPreview(p.hit, currentMatchLine()); // the file has been removed or become shorter
+          return;
+        }
+        if (down) {
+          previewBody.appendChild(previewLines(lines, from));
+          p.last += lines.length;
+        } else {
+          const height = previewBody.scrollHeight;
+          const top = previewBody.scrollTop;
+          previewBody.prepend(previewLines(lines.slice(0, p.first - from), from));
+          p.first = from;
+          previewBody.scrollTop = top + previewBody.scrollHeight - height;
+        }
+        const line = currentMatchLine();
+        const el = line >= p.first && line <= p.last ? previewBody.children[line - p.first] : null;
+        if (el) el.classList.add("hl-line");
+      } catch {
+        // Aborted, or the server is gone. Scrolling again retries.
+      } finally {
+        p.loading = false;
       }
     }
 
@@ -1236,8 +1117,11 @@
     }
 
     async function triggerReindex() {
-      reindexBtn.disabled = true;
-      reindexBtn.textContent = "Indexing…";
+      const setBusy = (busy) => reindexBtns.forEach((btn) => {
+        btn.disabled = busy;
+        btn.textContent = busy ? "Updating index…" : "Update index";
+      });
+      setBusy(true);
       try {
         const res = await fetch("/api/reindex", {
           method: "POST",
@@ -1245,19 +1129,18 @@
         });
         const data = await res.json();
         if (data.ok) {
-          showToast(`Reindexed (${data.mode}) in ${data.elapsed_ms} ms`);
+          showToast(`Index updated in ${data.elapsed_ms} ms`);
           await fetchStats();
           if (state.hasSubmitted) {
             scheduleSearch(true);
           }
         } else {
-          showToast(data.error || "Reindex failed");
+          showToast(data.error || "The index could not be updated.");
         }
       } catch {
-        showToast("Reindex failed");
+        showToast("The index could not be updated.");
       } finally {
-        reindexBtn.disabled = false;
-        reindexBtn.textContent = "Reindex";
+        setBusy(false);
       }
     }
 
@@ -1302,24 +1185,41 @@
     });
 
     grepToggleBtn.addEventListener("click", toggleGrep);
-    reindexBtn.addEventListener("click", triggerReindex);
-
-    document.querySelectorAll("#type-pills .pill").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        toggleTypeInQuery(btn.dataset.type);
-      });
+    matchPrevBtn.addEventListener("click", () => stepMatch(false));
+    matchNextBtn.addEventListener("click", () => stepMatch(true));
+    // After a click with the mouse, the keys go to the search field again, e.g. Enter copies the path.
+    app.addEventListener("click", (e) => {
+      const selecting = !window.getSelection().isCollapsed;
+      if (e.detail > 0 && !keysDialog.open && !selecting && !previewBody.contains(e.target)) input.focus();
     });
-
-    document.querySelectorAll("#mode-pills .pill").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.mode = btn.dataset.mode;
+    keysDialog.addEventListener("close", () => input.focus());
+    previewBody.addEventListener("scroll", extendPreview, { passive: true });
+    // With the preview focused, arrows and page keys scroll it, as in the TUI.
+    previewBody.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.key === "n" || e.key === "N" || e.key === "p") {
+        e.preventDefault();
+        stepMatch(e.key === "n");
+      } else if (e.key === "Escape") {
+        e.preventDefault();
         input.focus();
-        scheduleSearch(true);
-      });
+      } else if (e.key !== "ArrowDown" && e.key !== "ArrowUp") {
+        return;
+      }
+      e.stopPropagation();
     });
+    reindexBtns.forEach((btn) => btn.addEventListener("click", triggerReindex));
 
-    document.querySelectorAll(".example-chip").forEach((btn) => {
+    document.querySelectorAll("#type-pills [data-type]").forEach((btn) => {
+      btn.addEventListener("click", () => toggleTypeInQuery(btn.dataset.type));
+    });
+    document.querySelectorAll("#mode-scale .stop").forEach((stop) => {
+      stop.querySelector(".stop-btn").addEventListener("click", () => setMode(stop.dataset.mode));
+    });
+    document.querySelectorAll("[data-example]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        const stop = btn.closest(".stop");
+        if (stop) state.mode = stop.dataset.mode;
         state.q = btn.dataset.example;
         state.hasSubmitted = true;
         input.value = state.q;
@@ -1327,9 +1227,15 @@
         scheduleSearch(true);
       });
     });
+    document.querySelectorAll("[data-keys]").forEach((btn) => {
+      btn.addEventListener("click", () => keysDialog.showModal());
+    });
+    previewShowBtn.addEventListener("click", () => togglePreview(true));
+    document.getElementById("preview-hide-btn").addEventListener("click", () => togglePreview(false));
 
     // Global keyboard shortcuts matching TUI ergonomics
     window.addEventListener("keydown", (e) => {
+      if (keysDialog.open) return;
       if (e.key === "Escape") {
         e.preventDefault();
         resetToLanding();
@@ -1347,6 +1253,12 @@
         if (state.hasSubmitted && state.selected >= 0 && state.hits[state.selected]) {
           openInEditor(state.hits[state.selected]);
         }
+        return;
+      }
+
+      if (e.key === "F2") {
+        e.preventDefault();
+        if (state.hasSubmitted) togglePreview();
         return;
       }
 
@@ -1372,6 +1284,11 @@
         if (k === "s") { e.preventDefault(); state.mode = "substring"; scheduleSearch(true); return; }
         if (k === "f") { e.preventDefault(); state.mode = "fuzzy"; scheduleSearch(true); return; }
         if (k === "b") { e.preventDefault(); state.mode = "typo"; scheduleSearch(true); return; }
+        if (k === "n" || k === "p") {
+          e.preventDefault();
+          if (state.hasSubmitted) stepMatch(k === "n");
+          return;
+        }
         if (e.key === "ArrowDown") { e.preventDefault(); jumpTier(true); return; }
         if (e.key === "ArrowUp") { e.preventDefault(); jumpTier(false); return; }
       }
