@@ -23,8 +23,11 @@ use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Pa
 use ratatui::{Frame, Terminal};
 
 use crate::classify::TypeFlags;
-use crate::config::EditorConfig;
+use crate::clipboard::{self, Copied};
+use crate::config::{EditorConfig, RuntimeConfig};
 use crate::editor::open_in_cli_editor;
+use crate::index::format::IndexFile;
+use crate::index::walker::{IndexStats, update_index};
 use crate::output::sanitize_for_terminal;
 use crate::search::content::{ContentMatch, DEFAULT_MAX_GREP_FILE_SIZE};
 use crate::search::matcher::{MatchMode, highlight_positions};
@@ -35,6 +38,7 @@ use crate::tui::preview::{PreviewData, TextView, build_preview};
 
 const TUI_TOP_K: usize = 500;
 const TUI_MAX_VERIFIED: usize = 250;
+const UPDATING_INDEX: &str = "Updating the index…";
 
 /// Explicit 256-color charcoal background for the selected row so it NEVER collides
 /// with ANSI 16-color `DarkGray` foregrounds on any terminal color scheme.
@@ -65,6 +69,8 @@ pub struct TuiOptions {
     pub base_dir: Option<Vec<u8>>,
     pub no_check: bool,
     pub editor: EditorConfig,
+    /// For updating the user's own index. `None` when only the system index is searched.
+    pub update_cfg: Option<RuntimeConfig>,
 }
 
 #[derive(Clone, Debug)]
@@ -75,12 +81,15 @@ pub struct DisplayHit {
 
 struct SearchJob {
     gen_id: u64,
+    set: Arc<IndexSet>,
     query: Query,
     cancel: Arc<AtomicBool>,
 }
 
 struct SearchReply {
     gen_id: u64,
+    /// The indexes that `hits` refer to.
+    set: Arc<IndexSet>,
     hits: Vec<DisplayHit>,
     total_matches: usize,
     files_scanned: Option<usize>,
@@ -122,6 +131,8 @@ pub struct TuiState {
     /// Index into `text.matches`.
     current_match: usize,
     pub status_notice: Option<String>,
+    /// The index is being updated in the background.
+    pub updating_index: bool,
 }
 
 impl TuiState {
@@ -172,6 +183,7 @@ impl TuiState {
             preview_reveal: None,
             current_match: 0,
             status_notice: None,
+            updating_index: false,
         };
         state.active_query = state.build_query();
         state
@@ -389,9 +401,10 @@ impl TuiState {
         self.hits.get(idx)
     }
 
-    fn apply_reply(&mut self, reply: SearchReply) {
+    /// Show the results of the latest search. Returns false if `reply` belongs to an earlier one.
+    fn apply_reply(&mut self, reply: SearchReply) -> bool {
         if reply.gen_id < self.current_gen {
-            return;
+            return false;
         }
         self.hits = reply.hits;
         self.total_matches = reply.total_matches;
@@ -418,6 +431,7 @@ impl TuiState {
         if new_key != self.preview_key {
             self.preview_key = None;
         }
+        true
     }
 
     fn refresh_preview_if_needed(&mut self, set: &IndexSet) {
@@ -570,14 +584,13 @@ impl Drop for TtyTerminal {
 
 /// Launch interactive TUI rendered strictly on `/dev/tty`.
 /// Returns `Ok(Some(raw_path_bytes))` on Enter, `Ok(None)` on Esc/Ctrl+C.
-pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, String> {
+pub fn run_tui(mut set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, String> {
     let mut tty = TtyTerminal::open()?;
     let mut state = TuiState::new(&opts);
 
     let (job_tx, job_rx) = mpsc::channel::<SearchJob>();
     let (reply_tx, reply_rx) = mpsc::channel::<SearchReply>();
 
-    let worker_set = Arc::clone(&set);
     let no_check = opts.no_check;
     let ctx = SearchContext::current();
 
@@ -594,7 +607,7 @@ pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, 
             let t0 = Instant::now();
 
             if job.query.content_query.is_some() {
-                let Some((content_hits, stats)) = worker_set.search_content(
+                let Some((content_hits, stats)) = job.set.search_content(
                     &job.query,
                     &ctx,
                     Some(&job.cancel),
@@ -606,7 +619,7 @@ pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, 
                 if job.cancel.load(Ordering::Relaxed) {
                     continue;
                 }
-                let mut verifier = HitVerifier::new(&worker_set, true);
+                let mut verifier = HitVerifier::new(&job.set, true);
                 let mut path_buf = Vec::with_capacity(256);
                 let display_hits: Vec<DisplayHit> = content_hits
                     .into_iter()
@@ -619,6 +632,7 @@ pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, 
                 let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
                 let _ = reply_tx.send(SearchReply {
                     gen_id: job.gen_id,
+                    set: Arc::clone(&job.set),
                     hits: display_hits,
                     total_matches: stats.total_matches,
                     files_scanned: Some(stats.files_read),
@@ -629,13 +643,13 @@ pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, 
             }
 
             let Some((raw_hits, total_matches)) =
-                worker_set.search(&job.query, &ctx, Some(&job.cancel), Some(TUI_TOP_K))
+                job.set.search(&job.query, &ctx, Some(&job.cancel), Some(TUI_TOP_K))
             else {
                 continue;
             };
 
             let mut verified = Vec::with_capacity(raw_hits.len().min(TUI_MAX_VERIFIED));
-            let mut verifier = HitVerifier::new(&worker_set, no_check);
+            let mut verifier = HitVerifier::new(&job.set, no_check);
             let mut path_buf = Vec::with_capacity(256);
             for hit in raw_hits {
                 if job.cancel.load(Ordering::Relaxed) || verified.len() >= TUI_MAX_VERIFIED {
@@ -653,6 +667,7 @@ pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, 
             let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
             let _ = reply_tx.send(SearchReply {
                 gen_id: job.gen_id,
+                set: Arc::clone(&job.set),
                 hits: verified,
                 total_matches,
                 files_scanned: None,
@@ -662,9 +677,14 @@ pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, 
         }
     });
 
+    // Searches use `latest_set`. `set` is what the shown hits refer to: the two differ from an update
+    // of the index until the next search is done.
+    let mut latest_set = Arc::clone(&set);
+    let mut index_update: Option<mpsc::Receiver<IndexUpdate>> = None;
+
     let mut active_cancel = Arc::new(AtomicBool::new(false));
     if !state.is_landing_mode() {
-        dispatch_search(&mut state, &job_tx, &mut active_cancel);
+        dispatch_search(&mut state, &latest_set, &job_tx, &mut active_cancel);
     }
 
     let mut selected_output: Option<Vec<u8>> = None;
@@ -672,8 +692,39 @@ pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, 
     loop {
         let mut got_reply = false;
         while let Ok(reply) = reply_rx.try_recv() {
-            state.apply_reply(reply);
+            let reply_set = Arc::clone(&reply.set);
+            if state.apply_reply(reply) && !Arc::ptr_eq(&set, &reply_set) {
+                set = reply_set;
+                state.preview_key = None; // the same number can now be another file
+            }
             got_reply = true;
+        }
+        let update = index_update.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("the update stopped".into())),
+        });
+        if let Some(result) = update {
+            index_update = None;
+            state.updating_index = false;
+            match result {
+                Ok((own, stats)) => {
+                    state.status_notice = Some(format!(
+                        "Index updated in {} ms: {} files and folders.",
+                        stats.elapsed_ms,
+                        format_with_commas(stats.entry_count)
+                    ));
+                    latest_set = Arc::new(set.with_own(own));
+                    if state.is_landing_mode() {
+                        set = Arc::clone(&latest_set);
+                    } else {
+                        dispatch_search(&mut state, &latest_set, &job_tx, &mut active_cancel);
+                    }
+                }
+                Err(err) => {
+                    state.status_notice = Some(format!("The index could not be updated: {err}"));
+                }
+            }
         }
         if !state.is_landing_mode() && (got_reply || state.preview_key.is_none()) {
             state.refresh_preview_if_needed(&set);
@@ -731,7 +782,7 @@ pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, 
                     KeyOutcome::Confirm => {
                         if state.is_landing_mode() {
                             if state.submit_from_landing() {
-                                dispatch_search(&mut state, &job_tx, &mut active_cancel);
+                                dispatch_search(&mut state, &latest_set, &job_tx, &mut active_cancel);
                             }
                             continue;
                         }
@@ -761,10 +812,34 @@ pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, 
                             state.files_scanned = None;
                             state.list_state.select(None);
                             state.preview_key = None;
+                            set = Arc::clone(&latest_set);
                         } else {
-                            dispatch_search(&mut state, &job_tx, &mut active_cancel);
+                            dispatch_search(&mut state, &latest_set, &job_tx, &mut active_cancel);
                         }
                     }
+                    KeyOutcome::CopyPath => {
+                        let mut path = Vec::with_capacity(256);
+                        let found = !state.is_landing_mode()
+                            && state
+                                .selected_hit()
+                                .is_some_and(|h| set.resolve(&h.hit, &mut path).is_some());
+                        if found {
+                            state.status_notice =
+                                Some(copy_path(&path, tty.terminal.backend_mut()));
+                        }
+                    }
+                    KeyOutcome::UpdateIndex => match &opts.update_cfg {
+                        None => {
+                            state.status_notice = Some(
+                                "Only root can update the system index: sudo flocate --update".into(),
+                            );
+                        }
+                        Some(_) if state.updating_index => {}
+                        Some(cfg) => {
+                            state.updating_index = true;
+                            index_update = Some(spawn_index_update(cfg.clone()));
+                        }
+                    },
                     KeyOutcome::Navigation => {
                         state.refresh_preview_if_needed(&set);
                     }
@@ -780,8 +855,38 @@ pub fn run_tui(set: Arc<IndexSet>, opts: TuiOptions) -> Result<Option<Vec<u8>>, 
     Ok(selected_output)
 }
 
+type IndexUpdate = Result<(Arc<IndexFile>, IndexStats), String>;
+
+fn spawn_index_update(cfg: RuntimeConfig) -> mpsc::Receiver<IndexUpdate> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let result = update_index(&cfg, false)
+            .and_then(|stats| Ok((Arc::new(IndexFile::open(&cfg.db_path)?), stats)))
+            .map_err(|e| e.to_string());
+        let _ = tx.send(result);
+    });
+    rx
+}
+
+/// Copy `path` to the clipboard and return what to tell the user.
+fn copy_path<W: io::Write>(path: &[u8], tty: &mut W) -> String {
+    // Anyone can name a file so that pasting its path in a shell runs a command.
+    if String::from_utf8_lossy(path).chars().any(char::is_control) {
+        return "Not copied: the path contains control characters.".into();
+    }
+    let shown = sanitize_for_terminal(path);
+    match clipboard::copy(path, tty) {
+        Ok(Copied::Clipboard) => format!("Copied {shown}"),
+        Ok(Copied::Terminal) => {
+            format!("Copied through the terminal (if it does not paste, install wl-clipboard or xclip): {shown}")
+        }
+        Err(e) => format!("The path could not be copied: {e}"),
+    }
+}
+
 fn dispatch_search(
     state: &mut TuiState,
+    set: &Arc<IndexSet>,
     job_tx: &mpsc::Sender<SearchJob>,
     active_cancel: &mut Arc<AtomicBool>,
 ) {
@@ -795,6 +900,7 @@ fn dispatch_search(
 
     let _ = job_tx.send(SearchJob {
         gen_id: state.current_gen,
+        set: Arc::clone(set),
         query,
         cancel: new_cancel,
     });
@@ -807,6 +913,8 @@ enum KeyOutcome {
     QueryChanged,
     Confirm,
     OpenEditor,
+    CopyPath,
+    UpdateIndex,
     QuitCancel,
 }
 
@@ -887,6 +995,8 @@ fn handle_key(state: &mut TuiState, key: KeyEvent) -> KeyOutcome {
 
     if alt {
         return match key.code {
+            KeyCode::Char('c' | 'C') => KeyOutcome::CopyPath,
+            KeyCode::Char('u' | 'U') => KeyOutcome::UpdateIndex,
             KeyCode::Char('n') | KeyCode::Char('N') => {
                 state.step_match(true);
                 KeyOutcome::None
@@ -1211,11 +1321,16 @@ fn draw_landing(frame: &mut Frame, state: &TuiState, set: &IndexSet) {
         set.scope_label()
     );
     let mut indexed_str = format!(
-        "Enter to search  •  {scope}, updated {}  •  Esc to quit",
+        "Enter to search  •  {scope}, updated {}  •  Alt+U to update  •  Esc to quit",
         set.updated_label()
     );
     if indexed_str.chars().count() > area.width as usize {
         indexed_str = format!("Enter to search  •  {scope}  •  Esc to quit");
+    }
+    if state.updating_index {
+        indexed_str = UPDATING_INDEX.into();
+    } else if let Some(notice) = &state.status_notice {
+        indexed_str = notice.clone();
     }
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -1801,6 +1916,11 @@ fn draw_footer(frame: &mut Frame, area: Rect, state: &TuiState) {
         frame.render_widget(p, area);
         return;
     }
+    if state.updating_index {
+        let p = Paragraph::new(format!(" {UPDATING_INDEX}")).style(Style::default().fg(Color::LightYellow));
+        frame.render_widget(p, area);
+        return;
+    }
     if state.preview_focused {
         let p = Paragraph::new(
             " Preview:  ↑↓: scroll  PgUp/PgDn: page  Home/End: top/end  n/N: next/previous match  Ctrl+E: edit  Enter: select  Esc: back to results",
@@ -1820,7 +1940,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, state: &TuiState) {
         ""
     };
     let text = format!(
-        " Enter: select  Ctrl+E: edit  Esc: cancel  ↑↓: move{next_match}  Alt+↓/↑: jump tier  F3: mode  Ctrl+G /: grep  Tab: type  {preview_label}"
+        " Enter: select  Ctrl+E: edit  Alt+C: copy path  Esc: cancel{next_match}  {preview_label}  Alt+↓/↑: jump tier  F3: mode  Ctrl+G /: grep  Tab: type  Alt+U: update index"
     );
     let p = Paragraph::new(text).style(Style::default().fg(MUTED_UI_FG));
     frame.render_widget(p, area);
@@ -1943,6 +2063,7 @@ mod tests {
             base_dir: None,
             no_check: true,
             editor: EditorConfig::default(),
+            update_cfg: None,
         };
         let mut st = TuiState::new(&opts);
         assert!(st.is_landing_mode());
@@ -1971,6 +2092,7 @@ mod tests {
             base_dir: Some(b"/etc".to_vec()),
             no_check: true,
             editor: EditorConfig::default(),
+            update_cfg: None,
         };
         let mut st = TuiState::new(&opts);
         assert_eq!(TYPE_PILLS[st.active_pill].0, "Conf");
@@ -2035,6 +2157,7 @@ mod tests {
             base_dir: None,
             no_check: true,
             editor: EditorConfig::default(),
+            update_cfg: None,
         });
         st.preview.metadata_lines = vec!["Path: x".into()];
         st.preview.body_title = "Contents".into();
@@ -2100,6 +2223,36 @@ mod tests {
     }
 
     #[test]
+    fn copy_and_update_keys_work_from_results_and_preview() {
+        let mut st = TuiState::new(&TuiOptions {
+            initial_input: "x".to_string(),
+            initial_mode: MatchMode::Typo,
+            base_types: TypeFlags::NONE,
+            base_excludes: vec![],
+            base_dir: None,
+            no_check: true,
+            editor: EditorConfig::default(),
+            update_cfg: None,
+        });
+        for focused in [false, true] {
+            st.preview_focused = focused;
+            let mut press = |c| handle_key(&mut st, KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT));
+            assert_eq!(press('c'), KeyOutcome::CopyPath);
+            assert_eq!(press('u'), KeyOutcome::UpdateIndex);
+        }
+        assert_eq!(st.input, "x");
+    }
+
+    #[test]
+    fn paths_with_control_characters_are_not_copied() {
+        let mut tty = Vec::new();
+        for path in [&b"/tmp/a\nrm -rf x"[..], b"/tmp/\x1b[31m", "/tmp/\u{9b}".as_bytes()] {
+            assert!(copy_path(path, &mut tty).starts_with("Not copied"));
+        }
+        assert!(tty.is_empty());
+    }
+
+    #[test]
     fn jump_match_tier_moves_between_exact_substring_fuzzy_and_typo() {
         let opts = TuiOptions {
             initial_input: String::new(),
@@ -2109,6 +2262,7 @@ mod tests {
             base_dir: None,
             no_check: true,
             editor: EditorConfig::default(),
+            update_cfg: None,
         };
         let mut st = TuiState::new(&opts);
         let mk = |entry_idx, score, kind| DisplayHit {

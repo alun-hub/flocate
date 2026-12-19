@@ -64,6 +64,11 @@ impl IndexSet {
         Self::new(Some(index), None)
     }
 
+    /// The same set with a new version of the user's own index.
+    pub fn with_own(&self, own: Arc<IndexFile>) -> Self {
+        Self::new(Some(own), self.shared.clone())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.own.is_none() && self.shared.is_none()
     }

@@ -398,6 +398,7 @@ fn run_interactive(
         base_dir: cli_only.dir_filter,
         no_check: cli.no_check,
         editor: cfg.editor.clone(),
+        update_cfg: (!cli.system).then(|| cfg.clone()),
     };
 
     match run_tui(Arc::new(set), opts) {

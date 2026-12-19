@@ -45,36 +45,40 @@ const LOGIN_HTML: &str = r#"<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in to flocate</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <script>
+    let chosen = null;
+    try { chosen = localStorage.getItem("flocate-theme"); } catch { /* storage is blocked */ }
+    const dark = chosen ? chosen === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  </script>
   <style>
     @font-face { font-family: "Cantarell Web"; src: url("/fonts/cantarell.woff2") format("woff2"); font-weight: 100 800; }
-    :root { color-scheme: light dark; --paper: #ffffff; --ink: #1c2148; --ink-soft: #5b6290; --exact: #5563ee; }
-    @media (prefers-color-scheme: dark) {
-      :root { --paper: #171a33; --ink: #eceefb; --ink-soft: #a6addb; --exact: #8b97ff; }
-    }
+    :root { color-scheme: light; --paper: #ffffff; --ink: #202124; --ink-soft: #5f6368; --edge: #dadce0; --accent: #1a73e8; --on-accent: #ffffff; --lift: 0 1px 6px rgb(32 33 36 / .28); }
+    :root[data-theme="dark"] { color-scheme: dark; --paper: #1b1d22; --ink: #e6edf3; --ink-soft: #9aa7b8; --edge: #3a4250; --accent: #58a6ff; --on-accent: #11161d; --lift: 0 1px 6px rgb(0 0 0 / .5); }
     * { box-sizing: border-box; }
     body {
       margin: 0; padding: clamp(32px, 11vh, 120px) clamp(20px, 7vw, 112px);
       font: 400 17px/1.45 "Cantarell Web", Cantarell, system-ui, sans-serif;
       background: var(--paper); color: var(--ink);
     }
-    main { max-width: 640px; }
+    main { max-width: 640px; margin: 0 auto; }
     .logo { display: block; width: 240px; margin: 0 0 32px -2px; }
     h1 { font-size: 24px; font-weight: 800; line-height: 1.25; margin: 0 0 8px; }
     p { color: var(--ink-soft); margin: 0 0 24px; }
     code { font-family: ui-monospace, monospace; color: var(--ink); }
     form {
-      display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 8px 0 16px;
-      border: 4px solid var(--ink); border-radius: 16px;
+      display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 8px 0 24px;
+      border: 1px solid var(--edge); border-radius: 999px;
     }
-    form:focus-within { border-color: var(--exact); }
+    form:hover, form:focus-within { box-shadow: var(--lift); }
     input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
     input::placeholder { color: var(--ink-soft); opacity: 1; }
     button {
-      border: 0; border-radius: 8px; padding: 6px 14px; cursor: pointer;
-      background: var(--ink); color: var(--paper); font: inherit; font-weight: 600;
+      border: 0; border-radius: 999px; padding: 6px 16px; cursor: pointer;
+      background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600;
     }
-    button:hover { background: var(--exact); }
-    button:focus-visible { outline: 3px solid var(--exact); outline-offset: 2px; }
+    button:hover { filter: brightness(1.1); }
+    button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   </style>
 </head>
 <body>

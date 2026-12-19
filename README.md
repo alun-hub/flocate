@@ -167,6 +167,9 @@ Better matches are always shown first, so a stricter mode mainly shortens the li
 | `Alt+N` / `Alt+P` | Next / previous match inside the selected file | Same, or click `Previous` / `Next` above the preview |
 | `F5` / `Alt+→` | Go to the preview: arrows and `PgUp`/`PgDn` scroll, `n` / `N` step through matches, `Esc` returns | Click in the preview (or `Tab` to it) for the same keys |
 | `F2` / `Ctrl+O` | Toggle preview pane | Same (`F2`), or click `Hide` / `Show preview` |
+| `Alt+C` | Copy the selected path to the clipboard (through the terminal with OSC 52, and with `wl-copy`, `xclip` or `xsel` if installed) | Same, or `Enter`, or click `Copy` |
+| `Alt+U` | Update your own index in the background and repeat the search | Same, or click `Update index` |
+| – | The terminal decides the colors, so there is no light or dark mode to choose | Click `Light mode` / `Dark mode`; follows the system until then |
 | `Ctrl+U` / `Ctrl+W` | Clear query / delete previous word | Standard input editing |
 
 ---

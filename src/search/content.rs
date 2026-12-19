@@ -369,7 +369,8 @@ impl CompiledNeedle {
         }
         // Cap raw slice generously (at most 4 bytes per UTF-8 char), then truncate cleanly by chars.
         let safe_raw = &raw_line[..raw_line.len().min(MAX_SNIPPET_CHARS * 4)];
-        let mut line_text = sanitize_for_terminal(safe_raw);
+        let spaced: Vec<u8> = safe_raw.iter().map(|&b| if b == b'\t' { b' ' } else { b }).collect();
+        let mut line_text = sanitize_for_terminal(&spaced);
         if line_text.chars().count() > MAX_SNIPPET_CHARS {
             line_text = line_text.chars().take(MAX_SNIPPET_CHARS).collect();
         }
@@ -418,7 +419,7 @@ mod tests {
     #[test]
     fn ascii_ci_simd_finds_line_number_and_snippet() {
         let needle = CompiledNeedle::new("worker_processes");
-        let data = b"# nginx config\nuser www-data;\n  Worker_Processes auto;\nerror_log /var/log/nginx.log;\n";
+        let data = b"# nginx config\nuser www-data;\n\tWorker_Processes\tauto;\nerror_log /var/log/nginx.log;\n";
         let m = needle.find_first_match(data).unwrap();
         assert_eq!(m.line_no, 3);
         assert_eq!(m.line_text, "Worker_Processes auto;");

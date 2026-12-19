@@ -358,6 +358,18 @@ returns to the results.
 .B F2 / Ctrl+O
 Toggle preview pane (shows metadata, directory listing, or file contents starting at the first match). At most the first 2 MiB of a file are shown.
 .TP
+.B Alt+C
+Copy the path of the selected file to the clipboard without leaving the TUI. This is done through the terminal (OSC 52, which also works over SSH, but not in all terminals) and with
+.BR wl\-copy ", " xclip " or " xsel
+if installed. Paths with control characters are not copied. Also works in the Web UI.
+.TP
+.B Alt+U
+Update your own index in the background, as
+.B flocate \-\-update
+does, and repeat the search. Not available with
+.BR \-\-system ,
+since only root can update the system index. Also works in the Web UI.
+.TP
 .B Ctrl+U / Ctrl+W
 Clear input or delete previous word.
 .SH FILES
