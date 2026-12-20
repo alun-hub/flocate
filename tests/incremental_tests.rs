@@ -104,7 +104,7 @@ fn snapshot_index(idx: &IndexFile) -> (Vec<DirSnapshot>, Vec<EntrySnapshot>) {
                 type_flags: e.type_flags,
                 size: e.size,
                 mtime_ns: e.mtime_ns,
-                has_child_dir: e.child_dir_id != flocate::index::format::NO_CHILD_DIR,
+                has_child_dir: e.child_dir_id != flocate::index::format::NO_CHILD_DIR && e.link_number().is_none(),
             }
         })
         .collect();

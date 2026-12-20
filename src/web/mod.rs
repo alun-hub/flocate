@@ -26,6 +26,7 @@ use crate::search::ranker::{SearchContext, SearchHit};
 use crate::search::set::{HitVerifier, IndexSet};
 use crate::system_index::{Fingerprint, SystemIndexWatcher, fingerprint};
 use crate::tui::preview::{TextView, build_preview};
+use crate::usage::{MAX_ROWS, Measure, parent_path};
 
 const INDEX_HTML: &str = include_str!("index.html");
 const LOGO_FULL_SVG: &str = include_str!("logo-full.svg");
@@ -552,6 +553,13 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
             let (status, body) = handle_api_preview(state, &params);
             write_response(&mut stream, status, "application/json; charset=utf-8", body.as_bytes())
         }
+        ("GET", "/api/usage") => {
+            if !state.is_authenticated(&req) {
+                return write_unauthorized_json(&mut stream);
+            }
+            let (status, body) = handle_api_usage(state, &req.query);
+            write_response(&mut stream, status, "application/json; charset=utf-8", body.as_bytes())
+        }
         ("POST", "/api/open") => {
             if !state.is_authenticated(&req) {
                 return write_unauthorized_json(&mut stream);
@@ -989,6 +997,73 @@ fn handle_api_preview(
     )
 }
 
+/// The space taken by what is in a directory. The directory is `path`, or the folder of the search result with
+/// the number `id`, or else where indexing started. One that is not in the index, e.g. since it has been
+/// removed, gives the closest one above it and `moved`. `path=top` is the overview of file systems.
+fn handle_api_usage(state: &WebState, query: &str) -> (&'static str, String) {
+    let params = parse_query_params(query);
+    let Some((index_number, set)) = state.current() else {
+        return ("200 OK", r#"{"error":"There is no index yet. Update the index first."}"#.to_string());
+    };
+    let usage = set.usage();
+    let measure = if params.get("by").is_some_and(|v| v == "size") { Measure::Size } else { Measure::Disk };
+    let largest = params.get("files").is_some_and(|v| v == "1");
+    let view = |path: Option<&[u8]>| usage.view(&set, path, largest, measure, MAX_ROWS);
+
+    // File names need not be valid text, so paths are passed as bytes.
+    let path = query_param_bytes(query, "path").unwrap_or_default();
+    let found = if params.contains_key("id") {
+        let hit = state.set_of_request(&params).and_then(|of_hit| resolve_requested_entry(&of_hit, &params));
+        match hit {
+            Ok((tf, path)) if tf.contains(TypeFlags::DIR) => view(Some(&path)),
+            Ok((_, path)) => parent_path(&path).and_then(|p| view(Some(p))),
+            Err(response) => return response,
+        }
+    } else if path == b"top" {
+        view(None)
+    } else if !path.is_empty() {
+        usage.nearest_view(&set, Some(&path), largest, measure)
+    } else {
+        None
+    };
+    let Some(view) = found.or_else(|| view(usage.start(&set).as_deref())) else {
+        return ("404 Not Found", r#"{"error":"This folder is not in the index."}"#.to_string());
+    };
+
+    let moved = !path.is_empty() && path != b"top" && view.path.as_ref() != Some(&path);
+    let address = |path: Option<&[u8]>| json_str(&path.map_or("top".to_string(), percent_encode));
+    let rows: Vec<String> = view
+        .rows
+        .iter()
+        .map(|row| {
+            format!(
+                "{{\"id\":{},\"name\":{},\"path\":{},\"address\":{},\"badge\":{},\"amount\":{},\"share\":{:.4},\"note\":{},\"can_enter\":{}}}",
+                row.entry.map_or("null".to_string(), |(source, idx)| encode_hit_id(source, idx).to_string()),
+                json_str(&(sanitize_for_terminal(&row.name) + row.slash())),
+                json_str(&sanitize_for_terminal(&row.path)),
+                address(Some(&row.path)),
+                json_str(row.type_flags.primary_badge().trim()),
+                json_str(&format_bytes(row.totals.get(measure))),
+                row.share(&view),
+                json_str(&row.note()),
+                row.can_enter,
+            )
+        })
+        .collect();
+    let body = format!(
+        "{{\"index\":{index_number},\"title\":{},\"address\":{},\"up\":{},\"is_top\":{},\"moved\":{moved},\"total\":{},\"updated\":{},\"rest\":{},\"rows\":[{}]}}",
+        json_str(&view.title()),
+        address(view.path.as_deref()),
+        view.up.as_ref().map_or("null".to_string(), |up| address(up.as_deref())),
+        view.path.is_none(),
+        json_str(&view.total.describe()),
+        json_str(&set.updated_label()),
+        view.rest.describe(measure).map_or("null".to_string(), |r| json_str(&r)),
+        rows.join(",")
+    );
+    ("200 OK", body)
+}
+
 fn handle_api_open(
     state: &WebState,
     params: &HashMap<String, String>,
@@ -1142,7 +1217,29 @@ pub fn parse_query_params(query: &str) -> HashMap<String, String> {
     map
 }
 
+/// The value of a parameter as it is, also when it is not valid text.
+fn query_param_bytes(query: &str, key: &str) -> Option<Vec<u8>> {
+    query.split('&').filter_map(|pair| pair.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| percent_decode_bytes(v))
+}
+
+/// Keeps `/`, so that paths stay readable in the address of the page.
+fn percent_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for &b in bytes {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 pub fn percent_decode(input: &str) -> String {
+    String::from_utf8_lossy(&percent_decode_bytes(input)).into_owned()
+}
+
+fn percent_decode_bytes(input: &str) -> Vec<u8> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -1167,7 +1264,7 @@ pub fn percent_decode(input: &str) -> String {
             }
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 fn hex_val(b: u8) -> Option<u8> {
@@ -1278,6 +1375,57 @@ mod tests {
         let mut h_hdr = HashMap::new();
         h_hdr.insert("x-flocate-token".into(), "s3cr3t-token".into());
         assert!(st.is_authenticated(&mk_req(h_hdr)));
+    }
+
+    #[test]
+    fn usage_follows_folders_with_any_name() {
+        use std::os::unix::ffi::OsStringExt;
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("flocate-web-du-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let odd = base.join(std::ffi::OsString::from_vec(b"root/a&b \xff%41".to_vec()));
+        fs::create_dir_all(&odd).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(odd.join("big"), vec![1; 3000]).unwrap();
+        fs::write(base.join("root/small"), vec![1; 1000]).unwrap();
+        let cfg = RuntimeConfig::resolve(Some(base.join("index.floc")), vec![base.join("root")], Some(2));
+        update_index(&cfg, true).unwrap();
+        let opts = WebServerOptions {
+            bind: "127.0.0.1".into(),
+            port: 7878,
+            open_browser: false,
+            no_check: false,
+            is_system: false,
+        };
+        let st = WebState::new(cfg, opts, None, None, "test-token".into());
+        let field = |body: &str, key: &str| -> String {
+            let rest = body.split_once(&format!("\"{key}\":")).unwrap().1;
+            rest.trim_start_matches('"').split(['"', ',']).next().unwrap().to_string()
+        };
+
+        let (status, start) = handle_api_usage(&st, "by=size");
+        assert_eq!(status, "200 OK");
+        assert!(start.contains("\"share\":0.7500") && start.contains("\"amount\":\"1000 B\""), "{start}");
+        let first_row = start.split_once("\"rows\":").unwrap().1;
+        let address = field(first_row, "address");
+        assert!(address.ends_with("/root/a%26b%20%FF%2541"), "{address}");
+
+        let (_, sub) = handle_api_usage(&st, &format!("by=size&path={address}"));
+        assert!(sub.contains("\"name\":\"big\""), "{sub}");
+        assert_eq!(field(&sub, "up"), field(&start, "address"));
+        // A result of a search leads to the folder it is in.
+        let id = field(sub.split_once("\"rows\":").unwrap().1, "id");
+        assert_eq!(handle_api_usage(&st, &format!("by=size&index=1&id={id}")).1, sub);
+
+        let (_, files) = handle_api_usage(&st, "files=1");
+        assert!(files.contains("/big\"") && files.contains("\"name\":\"small\""), "{files}");
+        let (_, top) = handle_api_usage(&st, "path=top");
+        assert!(top.contains("\"is_top\":true") && top.contains("\"up\":null"), "{top}");
+        let (_, near) = handle_api_usage(&st, &format!("by=size&path={address}/gone/deeper"));
+        assert_eq!(near, sub.replace("\"moved\":false", "\"moved\":true"));
+        let (_, near) = handle_api_usage(&st, "path=/nowhere");
+        assert!(near.contains("\"is_top\":true") && near.contains("\"moved\":true"), "{near}");
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

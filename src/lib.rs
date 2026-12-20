@@ -8,4 +8,5 @@ pub mod search;
 pub mod security;
 pub mod system_index;
 pub mod tui;
+pub mod usage;
 pub mod web;

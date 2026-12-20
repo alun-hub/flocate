@@ -2,6 +2,7 @@ use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
 use std::mem::size_of;
+use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
@@ -13,10 +14,12 @@ use memmap2::Mmap;
 use crate::security::{SYSTEM_DB_PATH, share_index_dir, share_index_file, shared_index_gid};
 
 pub const MAGIC: [u8; 4] = *b"FLOC";
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 pub const NO_PARENT: u32 = u32::MAX;
 pub const NO_CHILD_DIR: u32 = u32::MAX;
 pub const DIR_FLAG_UNCERTAIN: u8 = 1 << 0;
+/// Set in `EntryRecord::disk` of a file with several names (hard links).
+pub const DISK_LINKED: u64 = 1 << 63;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -65,15 +68,31 @@ pub struct EntryRecord {
     pub mtime_ns: i64,
     pub size: u64,
     pub dir_id: u32,
+    /// For a directory, its own id. For a file with [`DISK_LINKED`], a number that its names share.
     pub child_dir_id: u32,
     pub name_offset: u32,
     pub name_len: u16,
     pub type_flags: u16,
+    /// Bytes allocated on the disk, and [`DISK_LINKED`]. Less than `size` in sparse files.
+    pub disk: u64,
+}
+
+impl EntryRecord {
+    #[inline]
+    pub fn disk_bytes(&self) -> u64 {
+        self.disk & !DISK_LINKED
+    }
+
+    /// The number shared by all names of the same file, if it has several.
+    #[inline]
+    pub fn link_number(&self) -> Option<u32> {
+        (self.disk & DISK_LINKED != 0).then_some(self.child_dir_id)
+    }
 }
 
 const _: () = assert!(size_of::<Header>() == 136);
 const _: () = assert!(size_of::<DirRecord>() == 48);
-const _: () = assert!(size_of::<EntryRecord>() == 32);
+const _: () = assert!(size_of::<EntryRecord>() == 40);
 
 /// Saturating conversion from POSIX `(tv_sec, tv_nsec)` to `i64` nanoseconds.
 #[inline]
@@ -108,7 +127,7 @@ impl fmt::Display for IndexError {
             ),
             IndexError::UnsupportedVersion(v) => write!(
                 f,
-                "Unsupported index version {v} (expected {FORMAT_VERSION}). Run `flocate --update --full`."
+                "The index was made by another version of flocate (format {v}, expected {FORMAT_VERSION}). Run `flocate --update`, or `sudo flocate --update` for the system index."
             ),
             IndexError::Overflow(msg) => write!(f, "Index limit exceeded: {msg}"),
         }
@@ -185,6 +204,7 @@ impl IndexBuilder {
         Ok(dir_id)
     }
 
+    /// Add an entry that takes as much space on the disk as its size.
     pub fn add_entry(
         &mut self,
         dir_id: u32,
@@ -193,6 +213,20 @@ impl IndexBuilder {
         type_flags: u16,
         mtime_ns: i64,
         size: u64,
+    ) -> Result<(), IndexError> {
+        self.add_entry_on_disk(dir_id, child_dir_id, name, type_flags, mtime_ns, size, size)
+    }
+
+    /// `disk` is as in [`EntryRecord::disk`].
+    pub fn add_entry_on_disk(
+        &mut self,
+        dir_id: u32,
+        child_dir_id: u32,
+        name: &[u8],
+        type_flags: u16,
+        mtime_ns: i64,
+        size: u64,
+        disk: u64,
     ) -> Result<(), IndexError> {
         let name_len = u16::try_from(name.len())
             .map_err(|_| IndexError::Overflow("filename exceeds u16".into()))?;
@@ -211,6 +245,7 @@ impl IndexBuilder {
             name_offset: offset,
             name_len,
             type_flags,
+            disk,
         });
         Ok(())
     }
@@ -521,6 +556,23 @@ impl IndexFile {
         let start = rec.path_offset as usize;
         let end = start.checked_add(rec.path_len as usize)?;
         self.dir_arena().get(start..end)
+    }
+
+    /// Id of the directory with exactly this path. Relies on the order in which indexes are written.
+    pub fn find_dir(&self, path: &[u8]) -> Option<u32> {
+        let arena = self.dir_arena();
+        let path_of = |rec: &DirRecord| {
+            let start = rec.path_offset as usize;
+            arena.get(start..start.saturating_add(rec.path_len as usize)).unwrap_or(b"")
+        };
+        self.dirs().binary_search_by(|rec| path_of(rec).cmp(path)).ok().map(|d| d as u32)
+    }
+
+    /// The numbers of the entries in a directory. Entries are ordered by directory.
+    pub fn entries_of(&self, dir_id: u32) -> Range<usize> {
+        let entries = self.entries();
+        let start = entries.partition_point(|e| e.dir_id < dir_id);
+        start..start + entries[start..].partition_point(|e| e.dir_id == dir_id)
     }
 
     /// Safely retrieve an entry's raw filename bytes.

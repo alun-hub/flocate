@@ -47,6 +47,7 @@
   - Switch fuzziness levels (`Exact` / `Substring` / `Fuzzy` / `Broad`) and jump directly between match tiers (`Alt+↓` / `Alt+↑`).
   - Live metadata, directory, and text preview centered on the matched grep line.
   - Open selected files directly in your configured CLI editor (`[editor] cli` via `Ctrl+E` in TUI) or graphical editor (`[editor] gui` via **Open** / `Ctrl+E` in Web UI), jumping straight to the matched line for `/grep` hits.
+- **Disk usage**: See which file systems, folders and files take up the most space, at once and without reading the disk (`flocate --du`, or `Alt+D` in the TUI and Web UI).
 - **Security-first design**:
   - Local Web UI binds strictly to loopback (`127.0.0.1` / `::1`), refuses running as `root`, enforces fail-closed `Host` validation, CSRF header checks, and 256-bit per-session token authentication (`HttpOnly; SameSite=Strict` cookie + `0600` token file).
   - Shared root system index opens `/var/cache/flocate/index.floc` with `O_NOFOLLOW`, permanently drops elevated privileges immediately (in the Web UI and TUI, a minimal helper process that can only open this file keeps them, see [doc/SHARED_INDEX.md](doc/SHARED_INDEX.md)), and verifies `R_OK | X_OK` across every ancestor directory before displaying any result.
@@ -121,6 +122,7 @@ flocate '*.conf' '!*.bak'         # Wildcards match the whole name (quote them i
 flocate -c @conf changed:1d      # Only print how many files were found
 flocate @conf changed:1d         # Config files changed in the last 24 hours
 flocate @log size:100M --sort size  # Large log files, the largest first
+flocate --du ~/Downloads         # What takes up the most space there
 flocate --stats                  # Show statistics of your own index and the system index
 ```
 
@@ -174,6 +176,17 @@ Times and sizes are read from the disk, so recent changes count. Only when more 
 | Phrase | Words in quotation marks, which must stand together: `"min fil"`. |
 | Type | Kind of file, e.g. `@conf` for configuration. `man flocate` explains all types. |
 
+## Disk Usage
+
+`flocate --du [DIR]` lists what is in a folder, the largest first. Without `DIR` it starts where indexing started. In the TUI and the Web UI, press `Alt+D`, or start the TUI there with `flocate -i --du [DIR]`. You can then go in and out of folders, list the largest files in a folder and everything below it, and go up to an overview of the file systems and how full they are.
+
+- **On disk** is the space that files really take, as `du` counts it: a sparse file such as a disk image can take much less than its size, and a file with several hard links is counted once, at the first of its names that you may see. `--apparent-size`, or `a`, goes by the sizes of the files instead.
+- Everything comes from the index, so the numbers are from its last update (`Alt+U` updates it). Only how full the file systems are is read at once.
+- What is not indexed is not counted: excluded folders, snapshots, and folders you may not read. `df` can therefore show more. On Btrfs, files that share data (reflinks) are counted in full, and compression does not show.
+- Piped, or with `--plain`, each line is the number of bytes, a tab and the path.
+
+The index has stored the space on disk since format 2. After upgrading from 0.67 or earlier, run `flocate --update` once, and `sudo flocate --update` for the system index. This is done automatically if the timers are enabled.
+
 ---
 
 ## Keybindings (TUI & Web UI)
@@ -198,6 +211,10 @@ Times and sizes are read from the disk, so recent changes count. Only when more 
 | – | Start with a search from the command line, e.g. `flocate -i sudo @conf` | The search is in the address after `#`, so Back, reloading and bookmarks work. It is never sent to the server. |
 | `Alt+U` | Update your own index in the background and repeat the search | Same, or click `Update index` |
 | – | The terminal decides the colors, so there is no light or dark mode to choose | Click `Light mode` / `Dark mode`; follows the system until then |
+| `Alt+D` | Disk usage of the folder of the selected file, or of everything; again or `Esc` to return to the search | Same, or click `Disk usage` |
+| In disk usage: `Enter` / `→`, `Backspace` / `←` | Open a folder, go up. `Enter` on a file prints its path and exits | Same, or click a folder and `Up`. `Enter` on a file copies its path |
+| In disk usage: `f`, `a` | Largest files in the folder and below; space on disk or file sizes | Same, or click `Largest files` and `File sizes` |
+| – | Start at a folder with `flocate -i --du DIR` | The folder is in the address after `#` |
 | `Ctrl+U` / `Ctrl+W` | Clear query / delete previous word | Standard input editing |
 
 ---

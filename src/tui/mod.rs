@@ -1,4 +1,5 @@
 pub mod preview;
+mod usage;
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
@@ -28,7 +29,7 @@ use crate::config::{EditorConfig, RuntimeConfig};
 use crate::editor::{open_in_cli_editor, open_folder};
 use crate::index::format::IndexFile;
 use crate::index::walker::{IndexStats, update_index};
-use crate::output::sanitize_for_terminal;
+use crate::output::{format_with_commas, sanitize_for_terminal};
 use crate::search::content::{content_marks, ContentMatch, DEFAULT_MAX_GREP_FILE_SIZE};
 use crate::search::filter::SortOrder;
 use crate::search::matcher::{MatchMode, highlight_positions};
@@ -37,6 +38,8 @@ use crate::search::ranker::{SearchContext, SearchHit};
 use crate::search::set::{HitVerifier, IndexSet};
 use crate::system_index::{SystemIndexWatcher, fingerprint};
 use crate::tui::preview::{PreviewData, TextView, build_preview};
+use crate::tui::usage::UsagePane;
+use crate::usage::{Measure, parent_path};
 
 const TUI_TOP_K: usize = 500;
 const TUI_MAX_VERIFIED: usize = 250;
@@ -75,6 +78,8 @@ pub struct TuiOptions {
     pub base_dir: Option<Vec<u8>>,
     pub no_check: bool,
     pub editor: EditorConfig,
+    /// Start with the disk usage view, at this directory or with the overview.
+    pub initial_usage: Option<(Option<Vec<u8>>, Measure)>,
     /// For updating the user's own index. `None` when only the system index is searched.
     pub update_cfg: Option<RuntimeConfig>,
 }
@@ -140,6 +145,8 @@ pub struct TuiState {
     pub status_notice: Option<String>,
     /// The index is being updated in the background.
     pub updating_index: bool,
+    /// The disk usage view, shown instead of the search.
+    usage: Option<UsagePane>,
 }
 
 impl TuiState {
@@ -192,6 +199,7 @@ impl TuiState {
             current_match: 0,
             status_notice: None,
             updating_index: false,
+            usage: None,
         };
         state.active_query = state.build_query();
         state
@@ -600,6 +608,9 @@ pub fn run_tui(
 ) -> Result<Option<Vec<u8>>, String> {
     let mut tty = TtyTerminal::open()?;
     let mut state = TuiState::new(&opts);
+    if let Some((path, measure)) = &opts.initial_usage {
+        state.usage = UsagePane::open(Arc::clone(&set), path.as_deref(), *measure);
+    }
 
     let (job_tx, job_rx) = mpsc::channel::<SearchJob>();
     let (reply_tx, reply_rx) = mpsc::channel::<SearchReply>();
@@ -733,6 +744,9 @@ pub fn run_tui(
                     ));
                     own_seen = own_version();
                     latest_set = Arc::new(latest_set.with_own(own));
+                    if let Some(pane) = &mut state.usage {
+                        pane.use_index(&latest_set);
+                    }
                     if state.is_landing_mode() {
                         set = Arc::clone(&latest_set);
                     } else {
@@ -776,8 +790,39 @@ pub fn run_tui(
                     continue;
                 }
                 state.status_notice = None;
-                match handle_key(&mut state, key) {
+                let outcome = match &mut state.usage {
+                    Some(pane) => pane.handle_key(&latest_set, key),
+                    None => handle_key(&mut state, key),
+                };
+                match outcome {
                     KeyOutcome::QuitCancel => break,
+                    KeyOutcome::ShowUsage => {
+                        // The folder of the selected result, else where indexing started.
+                        let folder = selected_path(&state, &set).and_then(|(path, is_dir)| {
+                            if is_dir { Some(path) } else { parent_path(&path).map(<[u8]>::to_vec) }
+                        });
+                        let open = |path: Option<&[u8]>| {
+                            UsagePane::open(Arc::clone(&latest_set), path, Measure::default())
+                        };
+                        state.usage = folder
+                            .and_then(|f| open(Some(&f)))
+                            .or_else(|| open(latest_set.usage().start(&latest_set).as_deref()));
+                    }
+                    KeyOutcome::CloseUsage => state.usage = None,
+                    KeyOutcome::OpenEditor if state.usage.is_some() => {
+                        state.status_notice = match selected_path(&state, &set) {
+                            Some((_, true)) => Some("Cannot open a directory in the editor.".into()),
+                            Some((path, false)) => {
+                                tty.suspend();
+                                let result =
+                                    open_in_cli_editor(&opts.editor, Path::new(OsStr::from_bytes(&path)), None);
+                                tty.resume()?;
+                                state.preview_key = None; // the search may show the same file
+                                result.err()
+                            }
+                            None => None,
+                        };
+                    }
                     KeyOutcome::OpenEditor => {
                         if !state.is_landing_mode() {
                             if let Some(selected) = state.selected_hit().cloned() {
@@ -813,6 +858,12 @@ pub fn run_tui(
                                     }
                                 }
                             }
+                        }
+                    }
+                    KeyOutcome::Confirm if state.usage.is_some() => {
+                        if let Some((path, _)) = selected_path(&state, &set) {
+                            selected_output = Some(path);
+                            break;
                         }
                     }
                     KeyOutcome::Confirm => {
@@ -854,24 +905,13 @@ pub fn run_tui(
                         }
                     }
                     KeyOutcome::CopyPath => {
-                        let mut path = Vec::with_capacity(256);
-                        let found = !state.is_landing_mode()
-                            && state
-                                .selected_hit()
-                                .is_some_and(|h| set.resolve(&h.hit, &mut path).is_some());
-                        if found {
+                        if let Some((path, _)) = selected_path(&state, &set) {
                             state.status_notice =
                                 Some(copy_path(&path, tty.terminal.backend_mut()));
                         }
                     }
                     KeyOutcome::OpenFolder => {
-                        let mut path = Vec::with_capacity(256);
-                        let is_dir = state
-                            .selected_hit()
-                            .filter(|_| !state.is_landing_mode())
-                            .and_then(|h| set.resolve(&h.hit, &mut path))
-                            .map(|(_, entry)| TypeFlags(entry.type_flags).contains(TypeFlags::DIR));
-                        if let Some(is_dir) = is_dir {
+                        if let Some((path, is_dir)) = selected_path(&state, &set) {
                             state.status_notice =
                                 Some(match open_folder(Path::new(OsStr::from_bytes(&path)), is_dir) {
                                     Ok(folder) => format!(
@@ -907,6 +947,19 @@ pub fn run_tui(
     drop(tty);
 
     Ok(selected_output)
+}
+
+/// Full path of the selected file, and whether it is a directory.
+fn selected_path(state: &TuiState, set: &IndexSet) -> Option<(Vec<u8>, bool)> {
+    if let Some(pane) = &state.usage {
+        return pane.selected().map(|row| (row.path.clone(), row.is_dir()));
+    }
+    if state.is_landing_mode() {
+        return None;
+    }
+    let mut path = Vec::with_capacity(256);
+    let (_, entry) = set.resolve(&state.selected_hit()?.hit, &mut path)?;
+    Some((path, TypeFlags(entry.type_flags).contains(TypeFlags::DIR)))
 }
 
 type IndexUpdate = Result<(Arc<IndexFile>, IndexStats), String>;
@@ -970,6 +1023,8 @@ enum KeyOutcome {
     CopyPath,
     OpenFolder,
     UpdateIndex,
+    ShowUsage,
+    CloseUsage,
     QuitCancel,
 }
 
@@ -1052,6 +1107,7 @@ fn handle_key(state: &mut TuiState, key: KeyEvent) -> KeyOutcome {
         return match key.code {
             KeyCode::Char('c' | 'C') => KeyOutcome::CopyPath,
             KeyCode::Char('u' | 'U') => KeyOutcome::UpdateIndex,
+            KeyCode::Char('d' | 'D') => KeyOutcome::ShowUsage,
             KeyCode::Char('l' | 'L') => KeyOutcome::OpenFolder,
             KeyCode::Char('o' | 'O') => {
                 state.sort = state.sort.next();
@@ -1204,6 +1260,11 @@ fn handle_key(state: &mut TuiState, key: KeyEvent) -> KeyOutcome {
 }
 
 fn draw_ui(frame: &mut Frame, state: &mut TuiState, set: &IndexSet) {
+    if let Some(pane) = &mut state.usage {
+        let notice = state.status_notice.as_deref().or(state.updating_index.then_some(UPDATING_INDEX));
+        pane.draw(frame, notice);
+        return;
+    }
     if state.is_landing_mode() {
         draw_landing(frame, state, set);
         return;
@@ -1382,11 +1443,11 @@ fn draw_landing(frame: &mut Frame, state: &TuiState, set: &IndexSet) {
         set.scope_label()
     );
     let mut indexed_str = format!(
-        "Enter to search  •  {scope}, updated {}  •  Alt+U to update  •  Esc to quit",
+        "Enter to search  •  {scope}, updated {}  •  Alt+U to update  •  Alt+D for disk usage  •  Esc to quit",
         set.updated_label()
     );
     if indexed_str.chars().count() > area.width as usize {
-        indexed_str = format!("Enter to search  •  {scope}  •  Esc to quit");
+        indexed_str = format!("Enter to search  •  {scope}  •  Alt+D for disk usage  •  Esc to quit");
     }
     if state.updating_index {
         indexed_str = UPDATING_INDEX.into();
@@ -1529,18 +1590,6 @@ fn compact_logo_line() -> Line<'static> {
             .map(|(ch, c)| Span::styled(ch, Style::default().fg(c).add_modifier(Modifier::BOLD)))
             .collect::<Vec<_>>(),
     )
-}
-
-fn format_with_commas(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
 }
 
 fn draw_search_bar(frame: &mut Frame, area: Rect, state: &TuiState, total_indexed: u64) {
@@ -2068,7 +2117,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, state: &TuiState) {
         ""
     };
     let text = format!(
-        " Enter: select  Ctrl+E: edit  Alt+C: copy path  Alt+L: open folder  Esc: cancel{next_match}  {preview_label}  Alt+↓/↑: jump tier  F3: mode  Ctrl+G /: grep  Tab: type  Alt+U: update index"
+        " Enter: select  Ctrl+E: edit  Alt+C: copy path  Alt+L: open folder  Esc: cancel{next_match}  {preview_label}  Alt+↓/↑: jump tier  F3: mode  Ctrl+G /: grep  Tab: type  Alt+D: disk usage  Alt+U: update index"
     );
     let p = Paragraph::new(text).style(Style::default().fg(MUTED_UI_FG));
     frame.render_widget(p, area);
@@ -2192,6 +2241,7 @@ mod tests {
             base_dir: None,
             no_check: true,
             editor: EditorConfig::default(),
+            initial_usage: None,
             update_cfg: None,
         };
         let mut st = TuiState::new(&opts);
@@ -2222,6 +2272,7 @@ mod tests {
             base_dir: Some(b"/etc".to_vec()),
             no_check: true,
             editor: EditorConfig::default(),
+            initial_usage: None,
             update_cfg: None,
         };
         let mut st = TuiState::new(&opts);
@@ -2288,6 +2339,7 @@ mod tests {
             base_dir: None,
             no_check: true,
             editor: EditorConfig::default(),
+            initial_usage: None,
             update_cfg: None,
         });
         st.preview.metadata_lines = vec!["Path: x".into()];
@@ -2364,6 +2416,7 @@ mod tests {
             base_dir: None,
             no_check: true,
             editor: EditorConfig::default(),
+            initial_usage: None,
             update_cfg: None,
         });
         for focused in [false, true] {
@@ -2371,6 +2424,7 @@ mod tests {
             let mut press = |c| handle_key(&mut st, KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT));
             assert_eq!(press('c'), KeyOutcome::CopyPath);
             assert_eq!(press('u'), KeyOutcome::UpdateIndex);
+            assert_eq!(press('d'), KeyOutcome::ShowUsage);
         }
         assert_eq!(st.input, "x");
     }
@@ -2395,6 +2449,7 @@ mod tests {
             base_dir: None,
             no_check: true,
             editor: EditorConfig::default(),
+            initial_usage: None,
             update_cfg: None,
         };
         let mut st = TuiState::new(&opts);

@@ -13,6 +13,8 @@ pub struct MountEntry {
     pub fs_root: Vec<u8>,
     pub mount_point: Vec<u8>,
     pub fs_type: String,
+    /// What is mounted, e.g. `/dev/sda1`.
+    pub source: Vec<u8>,
 }
 
 impl MountEntry {
@@ -110,6 +112,7 @@ fn parse_mountinfo_line(line: &[u8]) -> Option<MountEntry> {
         fs_root,
         mount_point,
         fs_type,
+        source: fields.get(sep_idx + 2).map(|f| unescape_mount_path(f)).unwrap_or_default(),
     })
 }
 

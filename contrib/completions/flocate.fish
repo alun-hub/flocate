@@ -7,6 +7,7 @@ powershell\t''
 zsh\t''"
 complete -c flocate -l db -d 'Path to index file' -r -F
 complete -c flocate -l threads -d 'Number of parallel threads during indexing' -r
+complete -c flocate -l du -d 'Show what takes up the most space in a directory, or in everything that is indexed (with -i: in the TUI)' -r -F
 complete -c flocate -s t -l type -d 'Filter by file type (e.g. conf, bin, lib, dir — comma-separated)' -r
 complete -c flocate -s d -l dir -d 'Restrict search to a directory (absolute prefix or substring)' -r
 complete -c flocate -s m -l mode -d 'Match mode: exact (whole name), substring, fuzzy (letters in order, with gaps) or broad (also misspelled; default)' -r
@@ -23,6 +24,7 @@ complete -c flocate -l full -d 'Force a full reindex (used with --update)'
 complete -c flocate -l system -d 'Search only the shared root-built system index (/var/cache/flocate/index.floc)'
 complete -c flocate -l user -d 'Search only your own index, not the shared system index'
 complete -c flocate -l stats -d 'Show index statistics'
+complete -c flocate -l apparent-size -d 'With --du, go by the sizes of the files instead of the space they take on the disk'
 complete -c flocate -l all-matches -d 'With --grep, show every matching line instead of the first one in each file (path:line:text when piped)'
 complete -c flocate -s c -l count -d 'Print only the number of files found'
 complete -c flocate -s 0 -l print0 -d 'NUL-separated raw output for scripts (xargs -0)'

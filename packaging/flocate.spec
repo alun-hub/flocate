@@ -5,7 +5,7 @@
 %global __brp_mangle_shebangs_exclude_from ^/usr/src/debug/
 
 Name:           flocate
-Version:        0.67
+Version:        0.68
 Release:        1%{?dist}
 Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
 
@@ -104,6 +104,12 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %{_userunitdir}/flocate-web.service
 
 %changelog
+* Sun Dec 20 2026 alun <alun@localhost> - 0.68-1
+- Release 0.68: Show which file systems, folders and files take up the most space
+- Add --du and --apparent-size, and Alt+D in the TUI and the Web UI
+- Store the space that files take on the disk in the index. The new format requires
+  one "flocate --update" for each index, which the timers do by themselves
+
 * Sat Dec 19 2026 alun <alun@localhost> - 0.67-1
 - Release 0.67: Wildcards such as *.conf, also in exclusions
 - Open the folder of the selected file in the file manager

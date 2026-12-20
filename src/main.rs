@@ -1,5 +1,6 @@
 use std::fs::OpenOptions;
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -27,6 +28,7 @@ use flocate::security::{
 };
 use flocate::system_index::{SystemIndexWatcher, open_system_index_and_drop};
 use flocate::tui::{TuiOptions, run_tui, write_selected_path};
+use flocate::usage::{Measure, write_usage};
 use flocate::web::{WebServerOptions, run_web_server};
 
 #[derive(Parser, Debug)]
@@ -75,6 +77,22 @@ struct Cli {
     /// Show index statistics
     #[arg(long)]
     stats: bool,
+
+    /// Show what takes up the most space in a directory, or in everything that is indexed (with -i: in the TUI)
+    #[arg(
+        long = "du",
+        value_name = "DIR",
+        num_args = 0..=1,
+        conflicts_with_all = [
+            "query", "types", "dir", "mode", "changed", "size", "sort", "grep", "excludes", "count",
+            "print0", "update", "stats", "web", "web_if_enabled",
+        ]
+    )]
+    du: Option<Option<PathBuf>>,
+
+    /// With --du, go by the sizes of the files instead of the space they take on the disk
+    #[arg(long, requires = "du")]
+    apparent_size: bool,
 
     /// Filter by file type (e.g. conf, bin, lib, dir — comma-separated)
     #[arg(short = 't', long = "type", value_name = "TYPES")]
@@ -180,7 +198,10 @@ fn main() -> ExitCode {
     // For all other operations, drop privileges immediately before touching any files.
     let reading = !cli.update;
     // Only programs that keep running need to notice a newer system index.
-    let watch = !cli.stats && (cli.web || cli.web_if_enabled || cli.interactive || cli.query.is_empty());
+    let watch = !cli.stats && (cli.web
+            || cli.web_if_enabled
+            || cli.interactive
+            || (cli.query.is_empty() && cli.du.is_none()));
     let mut system_watcher = None;
     let mut system_index_error: Option<IndexError> = None;
     let system_index: Option<Arc<IndexFile>> =
@@ -313,8 +334,9 @@ fn main() -> ExitCode {
         }
     }
 
-    let interactive = cli.interactive || (query.is_empty() && stdin_and_stdout_are_tty());
-    if !interactive && query.is_empty() {
+    let interactive =
+        cli.interactive || (query.is_empty() && cli.du.is_none() && stdin_and_stdout_are_tty());
+    if !interactive && query.is_empty() && cli.du.is_none() {
         let mut cmd = Cli::command();
         let _ = cmd.print_help();
         eprintln!();
@@ -327,6 +349,8 @@ fn main() -> ExitCode {
     };
     if interactive {
         run_interactive(&cfg, &cli, &query, set, system_watcher)
+    } else if let Some(dir) = &cli.du {
+        run_usage(dir.as_deref(), &cli, &set)
     } else {
         run_search(&query, &cli, &set)
     }
@@ -437,6 +461,17 @@ fn run_interactive(
     let cli_only = Query::from_cli(&[], &cli.types, &cli.excludes, cli.dir.as_deref())
         .unwrap_or_else(|_| base_query.clone());
 
+    let initial_usage = match &cli.du {
+        None => None,
+        Some(dir) => match usage_start(dir.as_deref(), &set) {
+            Ok(path) => Some((path, usage_measure(cli))),
+            Err(msg) => {
+                eprintln!("flocate: {msg}");
+                return ExitCode::from(2);
+            }
+        },
+    };
+
     let opts = TuiOptions {
         initial_input,
         initial_mode: base_query.match_mode,
@@ -446,6 +481,7 @@ fn run_interactive(
         base_dir: cli_only.dir_filter,
         no_check: cli.no_check,
         editor: cfg.editor.clone(),
+        initial_usage,
         update_cfg: (!cli.system).then(|| cfg.clone()),
     };
 
@@ -620,6 +656,51 @@ fn print_index_stats(title: &str, path: &Path, index: &IndexFile, visible: Optio
     println!("Directories: {} (uncertain={uncertain})", dirs.len());
     println!("Entries:     {entries}");
     println!("Types:       {}", per_type.join(" "));
+}
+
+fn usage_measure(cli: &Cli) -> Measure {
+    if cli.apparent_size { Measure::Size } else { Measure::Disk }
+}
+
+/// The directory to show, as it is written in the index, or `None` for the overview of file systems.
+fn usage_start(dir: Option<&Path>, set: &IndexSet) -> Result<Option<Vec<u8>>, String> {
+    let Some(dir) = dir else {
+        return Ok(set.usage().start(set));
+    };
+    let shown = sanitize_for_terminal(dir.as_os_str().as_bytes());
+    let full = dir.canonicalize().map_err(|e| format!("{shown}: {e}"))?;
+    let path = full.as_os_str().as_bytes();
+    match set.usage().view(set, Some(path), false, Measure::Disk, 0) {
+        Some(_) => Ok(Some(path.to_vec())),
+        None if !full.is_dir() => Err(format!("{shown} is not a directory.")),
+        None => Err(format!(
+            "{shown} is not in the index. It may be new, excluded, or outside the roots (see `flocate --stats`)."
+        )),
+    }
+}
+
+fn run_usage(dir: Option<&Path>, cli: &Cli, set: &IndexSet) -> ExitCode {
+    let measure = usage_measure(cli);
+    let pretty = stdout_is_tty() && !cli.plain;
+    let limit = cli.limit.unwrap_or(if pretty { 25 } else { usize::MAX });
+    let view = match usage_start(dir, set) {
+        Ok(path) => set.usage().view(set, path.as_deref(), false, measure, limit),
+        Err(msg) => {
+            eprintln!("flocate: {msg}");
+            return ExitCode::from(2);
+        }
+    };
+    let Some(view) = view else {
+        return ExitCode::from(1);
+    };
+    match write_usage(io::stdout().lock(), &view, &set.updated_label(), pretty) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("flocate: output error: {e}");
+            ExitCode::from(2)
+        }
+    }
 }
 
 fn run_search(query: &Query, cli: &Cli, set: &IndexSet) -> ExitCode {

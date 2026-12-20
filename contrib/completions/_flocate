@@ -20,6 +20,7 @@ _flocate() {
 '--completions=[Generate shell completion script (bash, zsh, fish) and print to stdout]:SHELL:(bash elvish fish powershell zsh)' \
 '--db=[Path to index file]:PATH:_files' \
 '--threads=[Number of parallel threads during indexing]:N:_default' \
+'(-t --type -d --dir -m --mode --changed --size --sort -g --grep --exclude -c --count -0 --print0 --update --stats --web --web-if-enabled)--du=[Show what takes up the most space in a directory, or in everything that is indexed (with -i\: in the TUI)]::DIR:_files' \
 '*-t+[Filter by file type (e.g. conf, bin, lib, dir — comma-separated)]:TYPES:_default' \
 '*--type=[Filter by file type (e.g. conf, bin, lib, dir — comma-separated)]:TYPES:_default' \
 '-d+[Restrict search to a directory (absolute prefix or substring)]:DIR:_default' \
@@ -41,6 +42,7 @@ _flocate() {
 '--system[Search only the shared root-built system index (/var/cache/flocate/index.floc)]' \
 '(--system)--user[Search only your own index, not the shared system index]' \
 '--stats[Show index statistics]' \
+'--apparent-size[With --du, go by the sizes of the files instead of the space they take on the disk]' \
 '(-i --interactive --web)--all-matches[With --grep, show every matching line instead of the first one in each file (path\:line\:text when piped)]' \
 '(-i --interactive --web --all-matches)-c[Print only the number of files found]' \
 '(-i --interactive --web --all-matches)--count[Print only the number of files found]' \

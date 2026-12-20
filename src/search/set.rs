@@ -14,6 +14,7 @@ use crate::search::filter::Detail;
 use crate::search::query::Query;
 use crate::search::ranker::{SearchContext, SearchHit, match_index, path_is_under, rank_hits};
 use crate::security::{VisibilityChecker, is_running_as_root, visible_dirs};
+use crate::usage::Usage;
 
 /// `SearchHit::source` of hits from the user's own index.
 pub const SOURCE_OWN: u8 = 0;
@@ -44,6 +45,7 @@ pub struct IndexSet {
     own_roots: Vec<Vec<u8>>,
     own_is_stale: bool,
     counts: OnceLock<SetCounts>,
+    usage: OnceLock<Usage>,
 }
 
 impl IndexSet {
@@ -61,6 +63,7 @@ impl IndexSet {
             own_roots,
             own_is_stale,
             counts: OnceLock::new(),
+            usage: OnceLock::new(),
         }
     }
 
@@ -109,6 +112,20 @@ impl IndexSet {
         let (index, entry) = self.entry(hit.source, hit.entry_idx)?;
         index.full_path_into(entry, path)?;
         Some((index, entry))
+    }
+
+    /// How much space each directory takes. Added up the first time it is needed.
+    pub fn usage(&self) -> &Usage {
+        self.usage.get_or_init(|| Usage::new(self))
+    }
+
+    pub(crate) fn own_roots(&self) -> &[Vec<u8>] {
+        &self.own_roots
+    }
+
+    /// The own index is so old that the system index may know more about the files below its roots.
+    pub(crate) fn own_is_stale(&self) -> bool {
+        self.own_is_stale
     }
 
     fn is_below_own_root(&self, dir_path: &[u8]) -> bool {

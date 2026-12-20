@@ -23,7 +23,7 @@ _flocate() {
 
     case "${cmd}" in
         flocate)
-            opts="-t -d -m -g -n -c -0 -i -h -V --update --full --root --config --system --user --completions --db --threads --stats --type --dir --mode --changed --size --sort --grep --all-matches --exclude --limit --count --print0 --plain --no-check --interactive --web --web-if-enabled --bind --port --open --help --version"
+            opts="-t -d -m -g -n -c -0 -i -h -V --update --full --root --config --system --user --completions --db --threads --stats --du --apparent-size --type --dir --mode --changed --size --sort --grep --all-matches --exclude --limit --count --print0 --plain --no-check --interactive --web --web-if-enabled --bind --port --open --help --version"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -46,6 +46,10 @@ _flocate() {
                     return 0
                     ;;
                 --threads)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --du)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;

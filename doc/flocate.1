@@ -1,4 +1,4 @@
-.TH FLOCATE 1 "2026-12-19" "flocate 0.67" "User Commands"
+.TH FLOCATE 1 "2026-12-20" "flocate 0.68" "User Commands"
 .SH NAME
 flocate \- fast fuzzy filesystem locator with typo tolerance, file type classification, content grep, and interactive TUI
 .SH SYNOPSIS
@@ -18,6 +18,11 @@ flocate \- fast fuzzy filesystem locator with typo tolerance, file type classifi
 .B \-\-stats
 .RB [ \-\-db
 .IR PATH ]
+.br
+.B flocate
+.B \-\-du
+.RI [ DIR ]
+.RB [ \-\-apparent\-size ]
 .br
 .B flocate
 .B \-\-completions
@@ -86,6 +91,20 @@ Print statistics of your own index and the system index: size, creation timestam
 or
 .B \-\-system
 to show only one of them.
+.TP
+.BR \-\-du " [\fIDIR\fR]"
+Show what takes up the most space in
+.IR DIR ,
+or in everything that is indexed. See
+.BR "DISK USAGE" .
+With
+.BR \-i ,
+start the TUI in this view.
+.TP
+.B \-\-apparent\-size
+With
+.BR \-\-du ,
+go by the sizes of the files instead of the space they take on the disk.
 .TP
 .BI \-t ", " \-\-type " TYPES"
 Filter results by file type (comma-separated or repeatable):
@@ -316,6 +335,41 @@ The difference between Fuzzy and Broad is that Fuzzy lets you
 characters of the name, while Broad also accepts
 .I wrong
 ones. If Broad shows too many irrelevant files, choose a stricter mode. Better matches are always shown first, so a stricter mode mainly shortens the list.
+.SH DISK USAGE
+.B flocate \-\-du
+and
+.B Alt+D
+in the TUI and the Web UI show which file systems, directories and files take up the most space, the largest first. In the TUI and the Web UI these keys are used:
+.TP
+.B Enter / Right
+Open the directory. On a file, Enter prints its path and exits (in the Web UI: copies the path).
+.TP
+.B Backspace / Left
+Go up. Above the directories where indexing started is an overview of the file systems, with how full they are.
+.TP
+.B f
+List the largest files in the directory and everything below it, or return from this list.
+.TP
+.B a
+Switch between space on disk and file sizes.
+.TP
+.B Alt+C / Alt+L / Ctrl+E / Alt+U
+Copy the path, open the folder, open the editor and update the index, as in the search.
+.TP
+.B Esc / q / Alt+D
+Return to the search.
+.PP
+Space on disk is counted as
+.BR du (1)
+does: sparse files can take much less than their size, and a file with several hard links is counted once, at the first of its names that you may see. Files that share data on Btrfs (reflinks) are counted in full, and compression does not show.
+.PP
+The numbers are from the last update of the index; only how full the file systems are is read at once. Directories that are excluded, or that you may not read, are not counted, so
+.BR df (1)
+can show more.
+.PP
+When piped or with
+.BR \-\-plain ,
+each line is the number of bytes, a tab and the path.
 .SH TERMS
 .TP
 .B Content search, grep
@@ -446,6 +500,11 @@ Toggle preview pane (shows metadata, directory listing, or file contents startin
 Copy the path of the selected file to the clipboard without leaving the TUI. This is done through the terminal (OSC 52, which also works over SSH, but not in all terminals) and with
 .BR wl\-copy ", " xclip " or " xsel
 if installed. Paths with control characters are not copied. Also works in the Web UI.
+.TP
+.B Alt+D
+Show the disk usage of the folder of the selected file, or of everything if none is selected. See
+.BR "DISK USAGE" .
+Also works in the Web UI.
 .TP
 .B Alt+L
 Open the folder of the selected file in the file manager of the desktop, with
@@ -629,6 +688,7 @@ flocate ngnix @conf
 flocate etc ngnix conf
 flocate "my file" \-n 50
 flocate @conf \-d /etc \-g listen
+flocate \-\-du ~/Downloads
 flocate \-\-user report
 flocate \-\-system ngnix @conf
 flocate \-0 ngnix | xargs \-0 ls \-l

@@ -15,7 +15,7 @@ use crate::classify::{
 };
 use crate::config::{DEFAULT_SNAPSHOT_DIRS, ExcludeRules, RuntimeConfig};
 use crate::index::format::{
-    DIR_FLAG_UNCERTAIN, IndexBuilder, IndexError, IndexFile, NO_CHILD_DIR, NO_PARENT, UpdateLock,
+    DIR_FLAG_UNCERTAIN, DISK_LINKED, IndexBuilder, IndexError, IndexFile, NO_CHILD_DIR, NO_PARENT, UpdateLock,
     timespec_to_ns,
 };
 use crate::index::mounts::MountFilter;
@@ -48,8 +48,17 @@ struct StatMeta {
     inode: u64,
     mode: u32,
     size: u64,
+    disk: u64,
+    links: u64,
     mtime_ns: i64,
     ctime_ns: i64,
+}
+
+impl StatMeta {
+    /// What identifies the file, if it has several names.
+    fn link_id(&self) -> Option<(u64, u64)> {
+        (self.links > 1).then_some((self.dev_id, self.inode))
+    }
 }
 
 struct ScannedEntry {
@@ -57,6 +66,9 @@ struct ScannedEntry {
     type_flags: u16,
     mtime_ns: i64,
     size: u64,
+    disk: u64,
+    /// Device and inode of a file with several names (hard links).
+    link_id: Option<(u64, u64)>,
     is_dir: bool,
 }
 
@@ -285,6 +297,7 @@ fn scan_to_builder_with_old(
 
     // Pass 2: Add all EntryRecords sorted per dir_id and deterministically by name.
     let mut child_path_buf = Vec::with_capacity(256);
+    let mut link_numbers: HashMap<(u64, u64), u32> = HashMap::new();
     for (idx, mut d) in dirs.into_iter().enumerate() {
         let dir_id = idx as u32;
         d.entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -295,16 +308,20 @@ fn scan_to_builder_with_old(
                     .get(&child_path_buf)
                     .copied()
                     .unwrap_or(NO_CHILD_DIR)
+            } else if let Some(id) = entry.link_id {
+                let next = link_numbers.len() as u32;
+                *link_numbers.entry(id).or_insert(next)
             } else {
                 NO_CHILD_DIR
             };
-            builder.add_entry(
+            builder.add_entry_on_disk(
                 dir_id,
                 child_dir_id,
                 &entry.name,
                 entry.type_flags,
                 entry.mtime_ns,
                 entry.size,
+                entry.disk | if entry.link_id.is_some() { DISK_LINKED } else { 0 },
             )?;
         }
     }
@@ -410,10 +427,12 @@ fn reuse_cached_dir<'scope, 'a: 'scope>(
             // Always stat every known subdirectory (changes deeper down don't update parent mtime).
             let mut mtime_ns = old_e.mtime_ns;
             let mut size = old_e.size;
+            let mut disk = old_e.disk;
             if let Some(child_meta) = stat_path(&child_path) {
                 if (child_meta.mode & libc::S_IFMT) == libc::S_IFDIR {
                     mtime_ns = child_meta.mtime_ns;
                     size = child_meta.size;
+                    disk = child_meta.disk;
                     let child_noise =
                         dir_noise_level_at(&child_path, noise_level, shared.classify);
                     if shared
@@ -432,6 +451,8 @@ fn reuse_cached_dir<'scope, 'a: 'scope>(
                 type_flags: old_e.type_flags,
                 mtime_ns,
                 size,
+                disk,
+                link_id: None,
                 is_dir: true,
             });
         } else {
@@ -439,7 +460,7 @@ fn reuse_cached_dir<'scope, 'a: 'scope>(
             let meta = dir_fd
                 .as_ref()
                 .and_then(|fd| stat_at_fd(fd.as_raw_fd(), &CString::new(name).ok()?));
-            let (type_flags, mtime_ns, size) = match meta {
+            let (type_flags, mtime_ns, size, disk) = match &meta {
                 Some(m) => {
                     let is_symlink = (m.mode & libc::S_IFMT) == libc::S_IFLNK;
                     let flags = classify_entry_with_rules(
@@ -451,15 +472,17 @@ fn reuse_cached_dir<'scope, 'a: 'scope>(
                         ignore_exec,
                         Some(shared.classify),
                     );
-                    (flags.bits(), m.mtime_ns, m.size)
+                    (flags.bits(), m.mtime_ns, m.size, m.disk)
                 }
-                None => (old_e.type_flags, old_e.mtime_ns, old_e.size),
+                None => (old_e.type_flags, old_e.mtime_ns, old_e.size, old_e.disk_bytes()),
             };
             entries.push(ScannedEntry {
                 name: name.to_vec(),
                 type_flags,
                 mtime_ns,
                 size,
+                disk,
+                link_id: meta.as_ref().and_then(StatMeta::link_id),
                 is_dir: false,
             });
         }
@@ -582,6 +605,8 @@ fn rescan_dir_from_fs<'scope, 'a: 'scope>(
                 type_flags: TypeFlags::DIR.bits(),
                 mtime_ns: meta.mtime_ns,
                 size: meta.size,
+                disk: meta.disk,
+                link_id: None,
                 is_dir: true,
             });
 
@@ -608,6 +633,8 @@ fn rescan_dir_from_fs<'scope, 'a: 'scope>(
                 type_flags: flags.bits(),
                 mtime_ns: meta.mtime_ns,
                 size: meta.size,
+                disk: meta.disk,
+                link_id: meta.link_id(),
                 is_dir: false,
             });
         }
@@ -660,6 +687,8 @@ fn stat_at_fd(dir_fd: libc::c_int, name: &CStr) -> Option<StatMeta> {
             | libc::STATX_MODE
             | libc::STATX_INO
             | libc::STATX_SIZE
+            | libc::STATX_BLOCKS
+            | libc::STATX_NLINK
             | libc::STATX_MTIME
             | libc::STATX_CTIME;
 
@@ -671,6 +700,8 @@ fn stat_at_fd(dir_fd: libc::c_int, name: &CStr) -> Option<StatMeta> {
                 inode: stx.stx_ino,
                 mode: stx.stx_mode as u32,
                 size: stx.stx_size,
+                disk: stx.stx_blocks.saturating_mul(512),
+                links: u64::from(stx.stx_nlink),
                 mtime_ns: timespec_to_ns(stx.stx_mtime.tv_sec, stx.stx_mtime.tv_nsec as i64),
                 ctime_ns: timespec_to_ns(stx.stx_ctime.tv_sec, stx.stx_ctime.tv_nsec as i64),
             });
@@ -693,6 +724,8 @@ fn stat_at_fd(dir_fd: libc::c_int, name: &CStr) -> Option<StatMeta> {
             inode: st.st_ino as u64,
             mode: st.st_mode as u32,
             size: st.st_size.max(0) as u64,
+            disk: (st.st_blocks.max(0) as u64).saturating_mul(512),
+            links: st.st_nlink as u64,
             mtime_ns: timespec_to_ns(st.st_mtime as i64, st.st_mtime_nsec as i64),
             ctime_ns: timespec_to_ns(st.st_ctime as i64, st.st_ctime_nsec as i64),
         });

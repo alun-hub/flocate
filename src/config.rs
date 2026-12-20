@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::classify::{ClassifyRules, TypeFlags};
 
 /// Version displayed in CLI output (follows single-segment minor convention).
-pub const APP_VERSION: &str = "0.67";
+pub const APP_VERSION: &str = "0.68";
 
 /// Built-in default excluded filesystem types.
 pub const DEFAULT_EXCLUDED_FS_TYPES: &[&str] = &[

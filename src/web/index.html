@@ -240,8 +240,9 @@
     .syntax { margin: 0; display: grid; gap: 12px; }
     .syntax div { display: grid; grid-template-columns: 172px 1fr; align-items: baseline; }
     .syntax dd { margin: 0; color: var(--ink-soft); }
-    .status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 20px; margin-top: 48px; color: var(--ink-soft); }
+    .status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 14px 12px; margin-top: 48px; color: var(--ink-soft); }
     .status-row .btn { color: var(--ink); }
+    #landing-stats { flex-basis: 100%; text-align: center; } /* the buttons stay together below */
 
     /* Results: the list and the preview scroll separately, so the page itself must not grow */
     #app.results { height: 100vh; }
@@ -335,6 +336,33 @@
     .preview-line .txt { flex: 1; min-width: 0; }
     .preview-line.hl-line { background: var(--line); }
 
+    /* Disk usage: the search field stays, everything else gives way to one list */
+    .usage-pane { display: none; }
+    #app.usage :is(.controls, .workspace) { display: none; }
+    #app.usage .page-head { padding-bottom: 14px; }
+    #app.usage .usage-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .usage-head { padding: 14px 20px 10px; }
+    .usage-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+    #usage-title { margin: 0; min-width: 0; font: 700 17px/1.3 var(--mono); color: var(--ink); overflow-wrap: anywhere; }
+    .usage-options { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+    .usage-options .btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+    #usage-summary { margin-top: 6px; color: var(--ink-soft); }
+    #usage-list { list-style: none; margin: 0; padding: 0 12px 16px; overflow-y: auto; flex: 1; }
+    #usage-list:focus-visible { outline: 0; } /* the selected row shows where the keys act */
+    #usage-list:focus-visible .selected { box-shadow: inset 3px 0 var(--accent); }
+    .usage-row { display: grid; grid-template-columns: 11ch 5ch minmax(60px, 180px) minmax(0, auto) minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 6px 8px; border-radius: 8px; cursor: pointer; font-family: var(--mono); white-space: nowrap; }
+    .usage-row:hover { background: var(--hover); }
+    .usage-row.selected { background: var(--selected); }
+    .usage-amount, .usage-share { text-align: right; }
+    .usage-share, .usage-note, .usage-rest { color: var(--ink-soft); }
+    .usage-bar { height: 10px; border-radius: 5px; background: var(--edge); overflow: hidden; }
+    .usage-bar span { display: block; height: 100%; border-radius: 5px; background: var(--accent); }
+    .usage-name { overflow: hidden; text-overflow: ellipsis; }
+    .usage-row.folder .usage-name { font-weight: 700; color: var(--name); }
+    .usage-note { overflow: hidden; text-overflow: ellipsis; font-family: var(--sans); }
+    .usage-row:hover .hit-actions, .usage-row.selected .hit-actions { display: flex; }
+    .usage-rest { padding: 8px; }
+
     #toast {
       position: fixed; left: 20px; bottom: 20px; z-index: 10; max-width: min(640px, calc(100vw - 40px));
       padding: 10px 16px; border-radius: 10px;
@@ -360,6 +388,10 @@
       #app.results .workspace { grid-template: minmax(0, 11fr) minmax(0, 9fr) / minmax(0, 1fr); }
       #app.results:is(.no-preview, .no-hits) .workspace { grid-template-rows: minmax(0, 1fr); }
       .preview-pane { border-left: 0; border-top: 1px solid var(--edge); }
+      #app.usage .top-actions { position: static; }
+      #app.usage .top-row { flex-wrap: wrap; }
+      .usage-row { grid-template-columns: 11ch 5ch minmax(0, 1fr) auto; }
+      .usage-bar, .usage-note { display: none; }
     }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
   </style>
@@ -379,6 +411,7 @@
           <button type="submit" class="btn submit-btn">Search</button>
         </form>
         <div class="top-actions">
+          <button type="button" class="btn" data-usage title="What takes up the most space (Alt+D)">Disk usage</button>
           <button type="button" class="btn" data-reindex title="Find new, changed and removed files (Alt+U)">Update index</button>
           <button type="button" class="btn" data-keys>Shortcuts</button>
           <button type="button" class="btn" data-theme-toggle></button>
@@ -436,6 +469,7 @@
 
       <div class="status-row only-landing">
         <span id="landing-stats">Reading the index…</span>
+        <button type="button" class="btn" data-usage title="What takes up the most space (Alt+D)">Disk usage</button>
         <button type="button" class="btn" data-reindex title="Find new, changed and removed files (Alt+U)">Update index</button>
         <button type="button" class="btn" data-keys>Keyboard shortcuts</button>
         <button type="button" class="btn" data-theme-toggle></button>
@@ -481,6 +515,22 @@
         <div class="preview-body" id="preview-body" tabindex="0" role="region" aria-label="File contents"></div>
       </aside>
     </main>
+
+    <section class="usage-pane" aria-label="Disk usage">
+      <div class="usage-head">
+        <div class="usage-title-row">
+          <button type="button" class="btn" id="usage-up-btn" title="Backspace or ←">Up</button>
+          <h2 id="usage-title"></h2>
+          <div class="usage-options">
+            <button type="button" class="btn" id="usage-files-btn" title="All files in this folder and below, the largest first (f)">Largest files</button>
+            <button type="button" class="btn" id="usage-size-btn" title="Go by the sizes of the files instead of the space they take on the disk (a)">File sizes</button>
+            <button type="button" class="btn" id="usage-close-btn" title="Esc">Back to search</button>
+          </div>
+        </div>
+        <div id="usage-summary" role="status"></div>
+      </div>
+      <ul id="usage-list" tabindex="0" aria-label="Contents, the largest first"></ul>
+    </section>
   </div>
 
   <dialog id="keys-dialog" aria-labelledby="keys-heading">
@@ -499,6 +549,9 @@
       <tr><td>Alt+U</td><td>Update the index</td></tr>
       <tr><td>Alt+O</td><td>Change the order of the results</td></tr>
       <tr><td>F2</td><td>Show or hide the preview</td></tr>
+      <tr><td>Alt+D</td><td>Show what takes up the most space, or go back</td></tr>
+      <tr><td>→ ←</td><td>Disk usage: open a folder, or go up (also Enter and Backspace)</td></tr>
+      <tr><td>f a</td><td>Disk usage: largest files, sizes of the files</td></tr>
       <tr><td>Esc</td><td>Start over</td></tr>
     </table>
     <form method="dialog"><button class="btn">Close</button></form>
@@ -520,6 +573,8 @@
       preview: null, // the file shown: hit, matches, current, first and last loaded line, count
       debounceTimer: null,
       stats: null,
+      usage: null, // the disk usage view: address, files, bySize, data, selected
+      usageAbort: null,
     };
 
     const app = document.getElementById("app");
@@ -547,6 +602,13 @@
     const sortSelect = document.getElementById("sort-select");
     const keysDialog = document.getElementById("keys-dialog");
     const toastEl = document.getElementById("toast");
+
+    const usageList = document.getElementById("usage-list");
+    const usageTitle = document.getElementById("usage-title");
+    const usageSummary = document.getElementById("usage-summary");
+    const usageUpBtn = document.getElementById("usage-up-btn");
+    const usageFilesBtn = document.getElementById("usage-files-btn");
+    const usageSizeBtn = document.getElementById("usage-size-btn");
 
     const SORT_ORDER = ["best", "changed", "size"];
     const TYPE_ORDER = ["all", "dir", "bin", "conf", "lib", "script", "doc", "code"];
@@ -670,6 +732,7 @@
     }
 
     function resetToLanding() {
+      closeUsage();
       state.q = "";
       state.hasSubmitted = false;
       input.value = "";
@@ -699,7 +762,8 @@
         stop.querySelector(".stop-btn").setAttribute("aria-pressed", i === level);
       });
 
-      const isLanding = !state.hasSubmitted;
+      app.classList.toggle("usage", state.usage !== null);
+      const isLanding = !state.hasSubmitted && !state.usage;
       app.classList.toggle("landing", isLanding);
       app.classList.toggle("results", !isLanding);
     }
@@ -723,6 +787,7 @@
     }
 
     function scheduleSearch(immediate = false) {
+      closeUsage();
       if (state.q.trim() === "") {
         state.hasSubmitted = false;
       }
@@ -896,6 +961,10 @@
     // The search is kept in the address after #, so that Back, reloading and bookmarks work.
     // Browsers never send that part to the server.
     function searchAddress() {
+      if (state.usage) {
+        const { address, files, bySize } = state.usage;
+        return location.pathname + "#du=" + address + (files ? "&files=1" : "") + (bySize ? "&by=size" : "");
+      }
       if (!state.hasSubmitted) return location.pathname;
       const params = new URLSearchParams({ q: state.q.trim() });
       if (state.mode !== "typo") params.set("mode", state.mode);
@@ -906,7 +975,7 @@
     let lastTyped = 0;
     let openingAddress = false; // following Back must not add a new step
     function updateAddress(typing) {
-      document.title = state.hasSubmitted ? `${state.q.trim()} - flocate` : "flocate";
+      document.title = state.usage ? "Disk usage - flocate" : state.hasSubmitted ? `${state.q.trim()} - flocate` : "flocate";
       // Letters typed after each other are one step for Back; a pause starts a new one.
       const continued = typing && Date.now() - lastTyped < 1500;
       lastTyped = typing ? Date.now() : 0;
@@ -918,6 +987,12 @@
 
     function openAddress() {
       const params = new URLSearchParams(location.hash.slice(1));
+      // Not from `params`, which would change names that are not valid text.
+      const du = location.hash.match(/[#&]du=([^&]*)/);
+      if (du) { // the search stays as it is, to return to
+        showUsage({ path: du[1], files: params.get("files") === "1", bySize: params.get("by") === "size" }, { replace: true });
+        return;
+      }
       const known = (value, list, fallback) => (list.includes(value) ? value : fallback);
       state.q = params.get("q") || "";
       state.mode = known(params.get("mode"), MODE_ORDER, "typo");
@@ -928,6 +1003,7 @@
       openingAddress = true;
       scheduleSearch(true);
       openingAddress = false;
+      input.focus();
     }
 
     function setMode(mode) {
@@ -1239,6 +1315,175 @@
       scheduleSearch(true);
     }
 
+    // Show the disk usage of a folder: `path` as the server wrote it in `address`, or the folder of a search
+    // result `hit`, or neither for where indexing started.
+    async function showUsage({ path = "", hit = null, files = false, bySize = false }, { focus = null, replace = false } = {}) {
+      if (state.usageAbort) state.usageAbort.abort();
+      const controller = new AbortController();
+      state.usageAbort = controller;
+      let query = (files ? "&files=1" : "") + (bySize ? "&by=size" : "");
+      query = (hit ? `index=${hit.index}&id=${hit.id}` : `path=${path}`) + query;
+      let data;
+      try {
+        const res = await fetch("/api/usage?" + query, { signal: controller.signal });
+        data = await res.json();
+      } catch (err) {
+        if (err.name !== "AbortError") showToast("Disk usage could not be shown. Check that flocate --web is still running.");
+        return;
+      }
+      if (controller.signal.aborted) return;
+      if (data.error) {
+        showToast(data.error);
+        openingAddress = replace;
+        if (!state.usage) scheduleSearch(true);
+        openingAddress = false;
+        return;
+      }
+      if (data.moved) showToast("That folder is not in the index. This is the closest one that is.");
+      clearTimeout(state.debounceTimer);
+      const found = focus === null ? -1 : data.rows.findIndex((row) => row.address === focus);
+      state.usage = { address: data.address, files, bySize, data, selected: data.rows.length ? Math.max(0, found) : -1 };
+      updateModeIndicators();
+      openingAddress = replace;
+      updateAddress(false);
+      openingAddress = false;
+      renderUsage();
+    }
+
+    function closeUsage() {
+      if (state.usageAbort) state.usageAbort.abort();
+      state.usage = null;
+    }
+
+    // Back to the search, with its results as they were.
+    function leaveUsage() {
+      closeUsage();
+      updateModeIndicators();
+      updateAddress(false);
+      if (state.hasSubmitted && state.hitsQuery !== state.q) scheduleSearch(true);
+      input.focus();
+    }
+
+    function renderUsage() {
+      const { data, files, bySize, selected } = state.usage;
+      usageTitle.textContent = data.title;
+      usageSummary.textContent = `${data.total}. Index updated ${data.updated}.`;
+      usageUpBtn.disabled = !files && data.up === null;
+      usageFilesBtn.setAttribute("aria-pressed", files);
+      usageSizeBtn.setAttribute("aria-pressed", bySize);
+      const overview = data.is_top && !files;
+      usageList.replaceChildren(...data.rows.map((row, idx) => {
+        const hit = { ...row, index: data.index };
+        const li = element("li", "usage-row");
+        li.classList.toggle("folder", row.badge === "DIR");
+        li.classList.toggle("selected", idx === selected);
+        li.title = row.path;
+        const bar = element("span", "usage-bar");
+        if (overview) bar.title = "How full the file system is";
+        const fill = element("span");
+        fill.style.width = `${row.share * 100}%`;
+        bar.append(fill);
+        const actions = element("div", "hit-actions");
+        if (row.id !== null) {
+          if (row.badge !== "DIR") actions.append(actionButton("Open", "Open in editor (Ctrl+E)", () => openInEditor(hit)));
+          actions.append(actionButton("Folder", "Open the folder (Alt+L)", () => openFolder(hit)));
+        }
+        actions.append(actionButton("Copy", "Copy the path (Alt+C)", () => copyPath(row.path)));
+        li.append(
+          element("span", "usage-amount", row.amount),
+          element("span", "usage-share", `${Math.round(row.share * 100)}%`),
+          bar,
+          element("span", "usage-name", row.name),
+          element("span", "usage-note", row.note),
+          actions
+        );
+        li.addEventListener("click", () => {
+          selectUsageRow(idx);
+          if (row.can_enter) enterUsageRow();
+        });
+        return li;
+      }));
+      if (data.rows.length === 0) usageList.append(element("li", "usage-rest", "Nothing here."));
+      if (data.rest) usageList.append(element("li", "usage-rest", data.rest));
+      usageList.focus({ preventScroll: true });
+      usageList.scrollTop = 0;
+      selectUsageRow(selected);
+    }
+
+    function selectUsageRow(idx) {
+      const { data, selected } = state.usage;
+      if (data.rows.length === 0) return;
+      usageList.children[selected].classList.remove("selected");
+      state.usage.selected = Math.min(Math.max(idx, 0), data.rows.length - 1);
+      const el = usageList.children[state.usage.selected];
+      el.classList.add("selected");
+      el.scrollIntoView({ block: "nearest" });
+    }
+
+    function selectedUsageRow() {
+      const row = state.usage.data.rows[state.usage.selected];
+      return row ? { ...row, index: state.usage.data.index } : null;
+    }
+
+    function enterUsageRow() {
+      const row = selectedUsageRow();
+      if (row && row.can_enter) showUsage({ path: row.address, bySize: state.usage.bySize });
+    }
+
+    function usageUp() {
+      const { data, address, files, bySize } = state.usage;
+      if (files) showUsage({ path: address, bySize });
+      else if (data.up !== null) showUsage({ path: data.up, bySize }, { focus: address });
+    }
+
+    function toggleUsageFiles() {
+      const { address, files, bySize } = state.usage;
+      showUsage({ path: address, files: !files, bySize });
+    }
+
+    function toggleUsageSize() {
+      const { address, files, bySize } = state.usage;
+      const row = selectedUsageRow();
+      showUsage({ path: address, files, bySize: !bySize }, { focus: row && row.address });
+    }
+
+    function toggleUsage() {
+      if (state.usage) leaveUsage();
+      else showUsage({ hit: state.hasSubmitted ? state.hits[state.selected] : null });
+    }
+
+    // The keys of the disk usage view, the same as in the TUI. Returns false for other keys.
+    function usageKey(e) {
+      const row = selectedUsageRow();
+      const typing = document.activeElement === input;
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (key === "Escape") leaveUsage();
+      else if (e.altKey && key === "c") { if (row) copyPath(row.path); }
+      else if (e.altKey && key === "l") { if (row && row.id !== null) openFolder(row); }
+      else if (e.ctrlKey && key === "e") { if (row) openInEditor(row); }
+      else if (e.altKey || e.ctrlKey || e.metaKey) return false;
+      else if (key === "ArrowDown") selectUsageRow(state.usage.selected + 1);
+      else if (key === "ArrowUp") selectUsageRow(state.usage.selected - 1);
+      else if (typing || e.target.closest("button")) return false;
+      else if (key === "j") selectUsageRow(state.usage.selected + 1);
+      else if (key === "k") selectUsageRow(state.usage.selected - 1);
+      else if (key === "PageDown") selectUsageRow(state.usage.selected + 15);
+      else if (key === "PageUp") selectUsageRow(state.usage.selected - 15);
+      else if (key === "Home") selectUsageRow(0);
+      else if (key === "End") selectUsageRow(Infinity);
+      else if (key === "ArrowRight" || key === "l") enterUsageRow();
+      else if (key === "Enter") {
+        if (row && row.can_enter) enterUsageRow();
+        else if (row && row.badge !== "DIR") copyPath(row.path);
+      }
+      else if (key === "ArrowLeft" || key === "Backspace" || key === "h") usageUp();
+      else if (key === "f") toggleUsageFiles();
+      else if (key === "a") toggleUsageSize();
+      else if (key === "q") leaveUsage();
+      else return false;
+      return true;
+    }
+
     async function triggerReindex() {
       const setBusy = (busy) => reindexBtns.forEach((btn) => {
         btn.disabled = busy;
@@ -1254,7 +1499,12 @@
         if (data.ok) {
           showToast(`Index updated in ${data.elapsed_ms} ms`);
           await fetchStats();
-          if (state.hasSubmitted) {
+          if (state.usage) {
+            const { address, files, bySize } = state.usage;
+            const row = selectedUsageRow();
+            state.hitsQuery = null; // search again when leaving
+            showUsage({ path: address, files, bySize }, { focus: row && row.address, replace: true });
+          } else if (state.hasSubmitted) {
             scheduleSearch(true);
           }
         } else {
@@ -1270,6 +1520,7 @@
     // Event wiring
     input.addEventListener("input", () => {
       state.q = input.value;
+      if (state.usage) state.hasSubmitted = true;
       scheduleSearch(false);
     });
 
@@ -1283,7 +1534,7 @@
             state.hasSubmitted = true;
             scheduleSearch(true);
           }
-        } else if (state.selected >= 0 && state.hits[state.selected]) {
+        } else if (!state.usage && state.selected >= 0 && state.hits[state.selected]) {
           copyPath(state.hits[state.selected].path);
         } else if (state.q.trim() !== "") {
           scheduleSearch(true);
@@ -1313,9 +1564,9 @@
     // After a click with the mouse, the keys go to the search field again, e.g. Enter copies the path.
     app.addEventListener("click", (e) => {
       const selecting = !window.getSelection().isCollapsed;
-      if (e.detail > 0 && !keysDialog.open && !selecting && !previewBody.contains(e.target)) input.focus();
+      if (e.detail > 0 && !keysDialog.open && !selecting && !previewBody.contains(e.target) && !form.contains(e.target)) (state.usage ? usageList : input).focus();
     });
-    keysDialog.addEventListener("close", () => input.focus());
+    keysDialog.addEventListener("close", () => (state.usage ? usageList : input).focus());
     previewBody.addEventListener("scroll", extendPreview, { passive: true });
     // With the preview focused, arrows and page keys scroll it, as in the TUI.
     previewBody.addEventListener("keydown", (e) => {
@@ -1332,6 +1583,11 @@
       e.stopPropagation();
     });
     reindexBtns.forEach((btn) => btn.addEventListener("click", triggerReindex));
+    document.querySelectorAll("[data-usage]").forEach((btn) => btn.addEventListener("click", toggleUsage));
+    usageUpBtn.addEventListener("click", usageUp);
+    usageFilesBtn.addEventListener("click", toggleUsageFiles);
+    usageSizeBtn.addEventListener("click", toggleUsageSize);
+    document.getElementById("usage-close-btn").addEventListener("click", leaveUsage);
     document.querySelectorAll("[data-theme-toggle]").forEach((btn) => btn.addEventListener("click", () => {
       chosenTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
       try { localStorage.setItem("flocate-theme", chosenTheme); } catch { /* lasts until the page is closed */ }
@@ -1367,6 +1623,17 @@
     // Global keyboard shortcuts matching TUI ergonomics
     window.addEventListener("keydown", (e) => {
       if (keysDialog.open) return;
+      if (e.altKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        toggleUsage();
+        return;
+      }
+      if (state.usage && usageKey(e)) {
+        e.preventDefault();
+        return;
+      }
+      // The rest is about the search, except updating the index.
+      if (state.usage && !(e.altKey && e.key.toLowerCase() === "u")) return;
       if (e.key === "Escape") {
         e.preventDefault();
         resetToLanding();

@@ -158,3 +158,48 @@ fn cli_update_stats_search_and_exit_codes() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn disk_usage_lists_the_largest_first_and_old_indexes_are_rebuilt() {
+    let dir = temp_dir("du");
+    let (root, db) = (dir.join("root"), dir.join("index.floc"));
+    fs::create_dir_all(root.join("sub")).unwrap();
+    fs::write(root.join("sub/big"), vec![1; 5000]).unwrap();
+    fs::write(root.join("small"), vec![1; 70]).unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(flocate_bin()).arg("--db").arg(&db).args(args).output().unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    };
+    let update = ["--update", "--root", root.to_str().unwrap()];
+    assert_eq!(run(&update).0, Some(0));
+
+    let full = fs::canonicalize(&root).unwrap();
+    let full = full.to_str().unwrap();
+    let expected = format!("5000\t{full}/sub\n70\t{full}/small\n");
+    assert_eq!(run(&["--du", "--apparent-size"]).1, expected);
+    assert_eq!(run(&["--apparent-size", "--du", full]).1, expected);
+    assert_eq!(run(&["--du", full, "-n", "1"]).1.lines().count(), 1);
+    let (code, _, err) = run(&["--du", "/"]);
+    assert!(code == Some(2) && err.contains("not in the index"), "{err}");
+
+    // An index from before the space on the disk was stored.
+    let mut bytes = fs::read(&db).unwrap();
+    bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+    fs::write(&db, bytes).unwrap();
+    let (code, _, err) = run(&["--du"]);
+    assert!(code == Some(2) && err.contains("flocate --update"), "{err}");
+    assert!(run(&update).2.contains("previous index incompatible"));
+    assert_eq!(run(&["--du", "--apparent-size"]).1, expected);
+
+    // Nothing may be left out when a program reads the output.
+    fs::create_dir(root.join("many")).unwrap();
+    for i in 0..1200 {
+        File::create(root.join(format!("many/{i}"))).unwrap();
+    }
+    assert_eq!(run(&update).0, Some(0));
+    let many = format!("{full}/many");
+    assert_eq!(run(&["--du", &many]).1.lines().count(), 1200);
+    assert_eq!(run(&["--du", &many, "-n", "1100"]).1.lines().count(), 1100);
+    let _ = fs::remove_dir_all(&dir);
+}
