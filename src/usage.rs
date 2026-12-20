@@ -416,7 +416,9 @@ impl Usage {
         let own = self.own.below(&own);
 
         // The smallest of those kept so far is on top.
-        let mut kept: BinaryHeap<Reverse<(u64, Reverse<(u8, u32)>)>> = BinaryHeap::new();
+        /// Size, then the first in the index.
+        type Ranked = (u64, Reverse<(u8, u32)>);
+        let mut kept: BinaryHeap<Reverse<Ranked>> = BinaryHeap::new();
         let mut rest = Rest::default();
         for (source, below) in [(SOURCE_OWN, own), (SOURCE_SHARED, shared)] {
             let Some(index) = set.index(source) else { continue };
