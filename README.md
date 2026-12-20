@@ -178,12 +178,15 @@ Times and sizes are read from the disk, so recent changes count. Only when more 
 
 ## Disk Usage
 
-`flocate --du [DIR]` lists what is in a folder, the largest first. Without `DIR` it starts where indexing started. In the TUI and the Web UI, press `Alt+D`, or start the TUI there with `flocate -i --du [DIR]`. You can then go in and out of folders, list the largest files in a folder and everything below it, and go up to an overview of the file systems and how full they are.
+`flocate --du [DIR]` lists what is in a folder, the largest first. `DIR` must come directly after `--du`. Without it, the list starts where indexing started, or with the overview of the file systems if that is several places. In the TUI and the Web UI, press `Alt+D`, or start the TUI there with `flocate -i --du [DIR]`. You can then go in and out of folders, list the largest files in a folder and everything below it, and go up to an overview of the file systems and how full they are.
 
-- **On disk** is the space that files really take, as `du` counts it: a sparse file such as a disk image can take much less than its size, and a file with several hard links is counted once, at the first of its names that you may see. `--apparent-size`, or `a`, goes by the sizes of the files instead.
-- Everything comes from the index, so the numbers are from its last update (`Alt+U` updates it). Only how full the file systems are is read at once.
+- **On disk** is the space that files really take, as `du` counts it: a sparse file such as a disk image can take much less than its size, and a file with several hard links is counted once, at the first of its names that you may see. The other names are marked `hard link, counted elsewhere`. Only a file with names in both your own and the system index is counted in both. `--apparent-size`, or `a`, goes by the sizes of the files instead, and directories themselves then take no space.
+- Everything comes from the index, so the numbers are from its last update (`Alt+U` updates your own index). Only how full the file systems are is read when you look. What is below the roots of your own index comes from there, unless it is more than 24 hours older than a system index that also has those folders.
+- The percentage and the bar show the share of the folder. In the overview they show how full the file system is, and the sizes leave out other file systems mounted below.
 - What is not indexed is not counted: excluded folders, snapshots, and folders you may not read. `df` can therefore show more. On Btrfs, files that share data (reflinks) are counted in full, and compression does not show.
+- The command shows the 25 largest in a terminal and everything when piped; `-n` changes this. The TUI and the Web UI show at most 1,000 rows, and the sum of the rest.
 - Piped, or with `--plain`, each line is the number of bytes, a tab and the path.
+- `--du` can be combined with `--user`, `--system` and `--db`, but not with search words or filters.
 
 The index has stored the space on disk since format 2. After upgrading from 0.67 or earlier, run `flocate --update` once, and `sudo flocate --update` for the system index. This is done automatically if the timers are enabled.
 
@@ -211,7 +214,7 @@ The index has stored the space on disk since format 2. After upgrading from 0.67
 | – | Start with a search from the command line, e.g. `flocate -i sudo @conf` | The search is in the address after `#`, so Back, reloading and bookmarks work. It is never sent to the server. |
 | `Alt+U` | Update your own index in the background and repeat the search | Same, or click `Update index` |
 | – | The terminal decides the colors, so there is no light or dark mode to choose | Click `Light mode` / `Dark mode`; follows the system until then |
-| `Alt+D` | Disk usage of the folder of the selected file, or of everything; again or `Esc` to return to the search | Same, or click `Disk usage` |
+| `Alt+D` | Disk usage of the folder of the selected file, or of everything; again, `Esc` or `q` to return to the search | Same, or click `Disk usage` and `Back to search` |
 | In disk usage: `Enter` / `→`, `Backspace` / `←` | Open a folder, go up. `Enter` on a file prints its path and exits | Same, or click a folder and `Up`. `Enter` on a file copies its path |
 | In disk usage: `f`, `a` | Largest files in the folder and below; space on disk or file sizes | Same, or click `Largest files` and `File sizes` |
 | – | Start at a folder with `flocate -i --du DIR` | The folder is in the address after `#` |

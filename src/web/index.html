@@ -660,9 +660,10 @@
     }
 
     async function openFolder(hit) {
-      const params = new URLSearchParams({ index: hit.index, id: hit.id, folder: 1 });
+      // Roots in the disk usage view have no id. Their address is already encoded.
+      const which = hit.id === null ? `path=${hit.address}` : `id=${hit.id}`;
       try {
-        const res = await fetch("/api/open?" + params.toString(), {
+        const res = await fetch(`/api/open?index=${hit.index}&folder=1&${which}`, {
           method: "POST",
           headers: { "X-Flocate-Action": "1" },
         });
@@ -1384,10 +1385,8 @@
         fill.style.width = `${row.share * 100}%`;
         bar.append(fill);
         const actions = element("div", "hit-actions");
-        if (row.id !== null) {
-          if (row.badge !== "DIR") actions.append(actionButton("Open", "Open in editor (Ctrl+E)", () => openInEditor(hit)));
-          actions.append(actionButton("Folder", "Open the folder (Alt+L)", () => openFolder(hit)));
-        }
+        if (row.badge !== "DIR") actions.append(actionButton("Open", "Open in editor (Ctrl+E)", () => openInEditor(hit)));
+        actions.append(actionButton("Folder", "Open the folder (Alt+L)", () => openFolder(hit)));
         actions.append(actionButton("Copy", "Copy the path (Alt+C)", () => copyPath(row.path)));
         li.append(
           element("span", "usage-amount", row.amount),
@@ -1459,7 +1458,7 @@
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (key === "Escape") leaveUsage();
       else if (e.altKey && key === "c") { if (row) copyPath(row.path); }
-      else if (e.altKey && key === "l") { if (row && row.id !== null) openFolder(row); }
+      else if (e.altKey && key === "l") { if (row) openFolder(row); }
       else if (e.ctrlKey && key === "e") { if (row) openInEditor(row); }
       else if (e.altKey || e.ctrlKey || e.metaKey) return false;
       else if (key === "ArrowDown") selectUsageRow(state.usage.selected + 1);

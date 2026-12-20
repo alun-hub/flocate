@@ -576,8 +576,7 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
                     br#"{"error":"Missing X-Flocate-Action header"}"#,
                 );
             }
-            let params = parse_query_params(&req.query);
-            let (status, body) = handle_api_open(state, &params);
+            let (status, body) = handle_api_open(state, &req.query);
             write_response(&mut stream, status, "application/json; charset=utf-8", body.as_bytes())
         }
         ("POST", "/api/reindex") => {
@@ -1064,10 +1063,10 @@ fn handle_api_usage(state: &WebState, query: &str) -> (&'static str, String) {
     ("200 OK", body)
 }
 
-fn handle_api_open(
-    state: &WebState,
-    params: &HashMap<String, String>,
-) -> (&'static str, String) {
+/// Open the file with the number `id` in the editor, or with `folder=1` its folder in the file manager. Places
+/// in the disk usage view that have no number are given as `path` instead, and can only be opened as folders.
+fn handle_api_open(state: &WebState, query: &str) -> (&'static str, String) {
+    let params = &parse_query_params(query);
     if state.cfg.is_root {
         return (
             "403 Forbidden",
@@ -1078,11 +1077,22 @@ fn handle_api_open(
         Ok(set) => set,
         Err(response) => return response,
     };
-    let (type_flags, path_buf) = match resolve_requested_entry(&set, params) {
-        Ok(found) => found,
-        Err(response) => return response,
+    let as_folder = params.get("folder").is_some_and(|v| v == "1");
+    let place = query_param_bytes(query, "path").filter(|_| as_folder && !params.contains_key("id"));
+    let (type_flags, path_buf) = match place {
+        // Only directories that are in the index and that the user may see.
+        Some(path) if set.usage().view(&set, Some(&path), false, Measure::Disk, 0).is_some() => {
+            (TypeFlags::DIR, path)
+        }
+        Some(_) => {
+            return ("404 Not Found", r#"{"error":"This folder is not in the index."}"#.to_string());
+        }
+        None => match resolve_requested_entry(&set, params) {
+            Ok(found) => found,
+            Err(response) => return response,
+        },
     };
-    if params.get("folder").is_some_and(|v| v == "1") {
+    if as_folder {
         let is_dir = type_flags.contains(TypeFlags::DIR);
         return match open_folder(Path::new(OsStr::from_bytes(&path_buf)), is_dir) {
             Ok(folder) => {
@@ -1421,6 +1431,16 @@ mod tests {
         assert!(files.contains("/big\"") && files.contains("\"name\":\"small\""), "{files}");
         let (_, top) = handle_api_usage(&st, "path=top");
         assert!(top.contains("\"is_top\":true") && top.contains("\"up\":null"), "{top}");
+        // Roots have no number, so their folders are opened by path. Others are refused before anything starts.
+        assert!(top.contains("\"id\":null"), "{top}");
+        if !st.cfg.is_root {
+            for path in ["/nowhere", "/", &format!("{address}/big")] {
+                let (code, _) = handle_api_open(&st, &format!("index=1&folder=1&path={path}"));
+                assert_eq!(code, "404 Not Found", "{path}");
+            }
+            let (code, _) = handle_api_open(&st, &format!("index=1&path={address}"));
+            assert_eq!(code, "400 Bad Request"); // not in the editor
+        }
         let (_, near) = handle_api_usage(&st, &format!("by=size&path={address}/gone/deeper"));
         assert_eq!(near, sub.replace("\"moved\":false", "\"moved\":true"));
         let (_, near) = handle_api_usage(&st, "path=/nowhere");
@@ -1477,7 +1497,7 @@ mod tests {
         let res = handle_api_search(&st, &parse_query_params("q=zebra"));
         let id = format!("index=1&id={}", encode_hit_id(SOURCE_SHARED, secret_id));
         let (preview_code, _) = handle_api_preview(&st, &parse_query_params(&id));
-        let (open_code, _) = handle_api_open(&st, &parse_query_params(&id));
+        let (open_code, _) = handle_api_open(&st, &id);
         let (reindex_code, _) = handle_api_reindex(&st);
         fs::set_permissions(&hidden, fs::Permissions::from_mode(0o700)).unwrap();
         let _ = fs::remove_dir_all(&base);
@@ -1559,7 +1579,7 @@ mod tests {
         assert!(pbody.contains("listen 8080;"), "preview: {pbody}");
 
         // Open endpoint rejects missing id and directories, and opens regular files
-        let (mcode, _) = handle_api_open(&st, &parse_query_params("index=2"));
+        let (mcode, _) = handle_api_open(&st, "index=2");
         assert_eq!(mcode, "400 Bad Request");
 
         let dir_id = idx
@@ -1567,7 +1587,7 @@ mod tests {
             .iter()
             .position(|e| idx.entry_name(e) == Some(b"nginx"))
             .unwrap();
-        let (dcode, dbody) = handle_api_open(&st, &parse_query_params(&format!("index={number}&id={dir_id}")));
+        let (dcode, dbody) = handle_api_open(&st, &format!("index={number}&id={dir_id}"));
         assert_eq!(dcode, "400 Bad Request");
         assert!(dbody.contains("Only files"), "dir open: {dbody}");
 
@@ -1589,7 +1609,7 @@ mod tests {
         );
         let (ocode, obody) = handle_api_open(
             &open_st,
-            &parse_query_params(&format!("index=1&id={entry_id}&line=3")),
+            &format!("index=1&id={entry_id}&line=3"),
         );
         assert_eq!(ocode, "200 OK", "open file: {obody}");
         assert!(obody.contains("\"ok\":true"), "open file: {obody}");
