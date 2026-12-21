@@ -125,9 +125,61 @@ fi
 if [[ "$CREATE_PROJECT" -eq 1 ]]; then
   chroot_args=()
   for chroot in "${CHROOTS[@]}"; do chroot_args+=(--chroot "$chroot"); done
+  description=$(cat <<EOF
+Fast, standalone fuzzy file locator for Linux written in Rust.
+
+**flocate** combines the instant speed of \`locate\` with typo tolerance, file type filters, content search, disk usage, an interactive terminal UI, and a local Web UI — all backed by a compact, zero-copy \`mmap\` index.
+
+### Highlights
+
+- **Typo-tolerant fuzzy search & smart ranking** — finds \`nginx.conf\` for \`ngnix\`, \`MyConfigFile.rs\` for \`mcf\`, and \`Min Fil.pdf\` for \`minfil\`, while ranking noisy folders (\`.git\`, \`node_modules\`, \`target\`) lower.
+- **Powerful filters & sorting** — file types (\`@conf\`, \`@code\`, \`@doc\`, ...), time and size (\`changed:1d\`, \`size:100M\`), wildcards (\`*.conf\`, \`!*.bak\`), and \`--sort changed|size\`.
+- **Index-guided content grep** — search inside matching text files (\`-g\` / \`/text\`) with live preview centered on the matched line.
+- **Instant disk usage** — see which filesystems, folders, and files use the most space (\`--du\` / \`Alt+D\`) without re-reading the disk.
+- **Interactive TUI & local Web UI** — matching features and keybindings in both \`flocate\` and \`flocate --web\` (loopback only, session token auth).
+- **KDE Plasma KRunner plugin** — install the optional \`flocate-kde\` package to search from KRunner and the application launcher.
+- **Security-first shared index** — uses \`setgid flocate\` (never \`setuid\`-root) with immediate privilege drop and \`R_OK | X_OK\` visibility checks on every directory.
+
+Source code, documentation, and issue tracker: <https://github.com/${GH_REPO}>
+EOF
+)
+  instructions=$(cat <<EOF
+Enable this repository and install \`flocate\` (and optionally the KDE Plasma KRunner plugin):
+
+\`\`\`bash
+sudo dnf copr enable ${PROJECT}
+sudo dnf install flocate
+
+# Optional: search from KRunner in KDE Plasma
+sudo dnf install flocate-kde
+\`\`\`
+
+Nothing is indexed or started on installation. Enable the timer for the index you want:
+
+\`\`\`bash
+# Your home directory, updated about every 30 minutes
+systemctl --user enable --now flocate-update.timer
+
+# The whole system, updated daily and included in searches for all users
+sudo flocate --update
+sudo systemctl enable --now flocate-update.timer
+\`\`\`
+
+### Quick start
+
+\`\`\`bash
+flocate                     # Interactive terminal UI
+flocate --web --open        # Local Web UI on http://127.0.0.1:7878
+flocate ngnix @conf         # Typo-tolerant search restricted to config files
+flocate @conf -g "listen"   # Search inside matching config files
+flocate --du ~/Downloads    # Instant disk usage from the index
+man flocate                 # Full manual
+\`\`\`
+EOF
+)
   copr-cli create "${PROJECT#*/}" "${chroot_args[@]}" --enable-net off \
-    --description "Fast, standalone fuzzy filesystem locator for Linux. Source code and issues: https://github.com/${GH_REPO}" \
-    --instructions "sudo dnf copr enable ${PROJECT} && sudo dnf install flocate"
+    --description "$description" \
+    --instructions "$instructions"
 fi
 build_args=()
 for chroot in "${CHROOTS[@]}"; do build_args+=(--chroot "$chroot"); done

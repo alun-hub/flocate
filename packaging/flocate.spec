@@ -7,7 +7,7 @@
 Name:           flocate
 Version:        0.69
 Release:        1%{?dist}
-Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
+Summary:        Fast fuzzy filesystem locator with TUI, Web UI, and disk usage
 
 # flocate itself is MIT; the rest are the licenses of the statically linked crates
 # and, for OFL-1.1, the fonts of the Web UI (see THIRD-PARTY-LICENSES).
@@ -22,11 +22,14 @@ BuildRequires:  gcc
 BuildRequires:  systemd-rpm-macros
 
 %description
-flocate is a standalone, zero-copy memory-mapped fuzzy file locator for Linux.
-It supports subword Damerau-Levenshtein typo tolerance, mixed-case and space
-matching, file type classification (bin, conf, lib, dir, script, code, doc,
-etc.), incremental directory mtime updates, index-guided parallel content grep,
-and an interactive TUI rendered on /dev/tty.
+flocate is a standalone, zero-copy memory-mapped fuzzy file locator for Linux
+written in Rust. It combines the speed of locate with subword
+Damerau-Levenshtein typo tolerance, mixed-case and space matching, file type
+classification (bin, conf, lib, dir, script, code, doc, etc.), time and size
+filters, wildcards, index-guided parallel content grep, instant disk usage
+analysis (--du), an interactive TUI, and a loopback-only local Web UI.
+
+Install the optional flocate-kde package to search from KRunner in KDE Plasma.
 
 %package kde
 Summary:        Search files with flocate from KRunner in KDE Plasma
