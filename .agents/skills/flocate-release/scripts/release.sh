@@ -227,12 +227,27 @@ build_rpms() {
   rm -rf "$OUT_DIR"
   mkdir -p "$OUT_DIR"
 
-  # Copy main binary RPM (exclude debuginfo/debugsource if generated) and SRPM
-  mapfile -t BIN_RPMS < <(find "$TOPDIR/RPMS" -type f -name "flocate-${VERSION}-*.rpm" ! -name "*debuginfo*" ! -name "*debugsource*" | sort)
+  # Copy all binary RPMs (main + subpackages such as flocate-kde; exclude debuginfo/debugsource) and SRPM
+  mapfile -t BIN_RPMS < <(find "$TOPDIR/RPMS" -type f -name "*.rpm" ! -name "*debuginfo*" ! -name "*debugsource*" | sort)
   mapfile -t SRC_RPMS < <(find "$TOPDIR/SRPMS" -type f -name "flocate-${VERSION}-*.src.rpm" | sort)
 
   if [[ ${#BIN_RPMS[@]} -eq 0 ]]; then
     echo "ERROR: No binary RPM found in $TOPDIR/RPMS" >&2
+    exit 1
+  fi
+  local has_main=0 has_kde=0 rpm_file
+  for rpm_file in "${BIN_RPMS[@]}"; do
+    case "$(basename "$rpm_file")" in
+      "flocate-${VERSION}-"*) has_main=1 ;;
+      "flocate-kde-${VERSION}-"*) has_kde=1 ;;
+    esac
+  done
+  if [[ "$has_main" -ne 1 ]]; then
+    echo "ERROR: Main package flocate-${VERSION}-*.rpm missing in $TOPDIR/RPMS" >&2
+    exit 1
+  fi
+  if [[ "$has_kde" -ne 1 ]]; then
+    echo "ERROR: Subpackage flocate-kde-${VERSION}-*.rpm missing in $TOPDIR/RPMS" >&2
     exit 1
   fi
 
@@ -250,9 +265,13 @@ build_rpms() {
 
   echo "==> Built release artifacts in $OUT_DIR:"
   ls -lh "$OUT_DIR"
-  echo "==> Inspecting primary RPM metadata & file list:"
-  rpm -qip "$OUT_DIR/$(basename "${BIN_RPMS[0]}")"
-  rpm -qlp "$OUT_DIR/$(basename "${BIN_RPMS[0]}")"
+  for rpm_file in "${BIN_RPMS[@]}"; do
+    local base
+    base="$(basename "$rpm_file")"
+    echo "==> Inspecting RPM metadata & file list ($base):"
+    rpm -qip "$OUT_DIR/$base"
+    rpm -qlp "$OUT_DIR/$base"
+  done
 
   if [[ "$CLEAN_DIST" -eq 1 ]]; then
     clean_dist

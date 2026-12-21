@@ -1,0 +1,2 @@
+# Reformat codebase with rustfmt (and split src/usage_tests.rs to stay under 1,000 lines)
+d0ecf60f9c727e4a8ff43fc3ff090d2f3a83fa4c

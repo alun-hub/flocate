@@ -28,7 +28,11 @@ states, edge cases, and the information shown.
 - Test both: the TUI in a real terminal (e.g. `tmux`) and the Web UI in a real browser.
 - Document both in the keybindings table in `README.md` and in `doc/flocate.1`.
 - If something cannot or should not exist in one of them (such as printing the selected path to
-  stdout, or reindexing from the browser), say so to the user and write the reason in the README table.
+  stdout, or choosing light/dark mode in the terminal), say so to the user and write the reason in
+  the README table.
+- This parity rule applies only to the TUI and Web UI. The KDE Plasma KRunner provider
+  (`src/krunner.rs`) is intentionally just a simple result list without preview, filters UI, or disk
+  usage.
 
 ## Security Invariants (Non-Negotiable)
 
