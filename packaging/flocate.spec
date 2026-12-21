@@ -5,7 +5,7 @@
 %global __brp_mangle_shebangs_exclude_from ^/usr/src/debug/
 
 Name:           flocate
-Version:        0.68
+Version:        0.69
 Release:        1%{?dist}
 Summary:        Fast fuzzy filesystem locator with typo tolerance and interactive TUI
 
@@ -127,6 +127,13 @@ install -Dpm 0644 contrib/kde/io.github.alun_hub.flocate.service %{buildroot}%{_
 %{_datadir}/dbus-1/services/io.github.alun_hub.flocate.service
 
 %changelog
+* Mon Dec 21 2026 alun <alun@localhost> - 0.69-1
+- Release 0.69: Search from KRunner and the application launcher of KDE Plasma, with
+  the new package flocate-kde
+- Rank misspelled words higher, above all words with two swapped letters, and names
+  where the letters are only scattered last
+- Open folders from the overview of disk usage in the Web UI
+
 * Sun Dec 20 2026 alun <alun@localhost> - 0.68-1
 - Release 0.68: Show which file systems, folders and files take up the most space
 - Add --du and --apparent-size, and Alt+D in the TUI and the Web UI
