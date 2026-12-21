@@ -46,7 +46,7 @@ jobs:
           PKG="flocate-${VERSION}-x86_64-unknown-linux-musl"
           mkdir -p "dist/${PKG}"
           cp target/x86_64-unknown-linux-musl/release/flocate "dist/${PKG}/"
-          python3 packaging/third-party-licenses.py > "dist/${PKG}/THIRD-PARTY-LICENSES"
+          python3 packaging/third-party-licenses.py --target x86_64-unknown-linux-musl --check-spec > "dist/${PKG}/THIRD-PARTY-LICENSES"
           cp README.md LICENSE doc/flocate.1 contrib/flocate.example.toml "dist/${PKG}/"
           cp -r contrib/shell contrib/completions contrib/systemd contrib/kde "dist/${PKG}/"
           tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
@@ -80,7 +80,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag || github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
+          if [ "${EVENT_NAME}" = "push" ]; then
+            # Give release.sh a short head start to create the release with its notes/flags.
+            for _ in 1 2 3 4 5 6; do
+              if gh release view "${TAG}" >/dev/null 2>&1; then
+                break
+              fi
+              sleep 5
+            done
+          fi
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" dist/*.tar.gz dist/SHA256SUMS-linux-musl.txt --clobber
           else

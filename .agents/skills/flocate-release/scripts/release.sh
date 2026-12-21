@@ -1,24 +1,39 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# flocate release helper: validates versions, runs tests, builds RPM + SRPM,
+# flocate release helper: bumps versions, runs shared checks, builds RPM + SRPM,
 # generates SHA256SUMS, tags HEAD, pushes, publishes a GitHub Release, and builds it in Fedora COPR.
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
 MODE="full"
+MODE_SET=0
 NOTES_FILE=""
 PRERELEASE=0
+BUMP_VERSION=""
+CLEAN_DIST=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --rpm-only)
       MODE="rpm-only"
+      MODE_SET=1
       shift
       ;;
     --publish)
       MODE="publish"
+      MODE_SET=1
+      shift
+      ;;
+    --bump)
+      MODE="bump"
+      MODE_SET=1
+      BUMP_VERSION="${2:-}"
+      shift 2
+      ;;
+    --clean-dist)
+      CLEAN_DIST=1
       shift
       ;;
     --notes-file)
@@ -31,12 +46,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: release.sh [--rpm-only | --publish] [--notes-file FILE] [--prerelease]
+Usage: release.sh [--bump VERSION | --rpm-only | --publish] [--clean-dist] [--notes-file FILE] [--prerelease]
 
 Modes:
-  (default)   Run checks, build RPM/SRPM, tag, push, publish GitHub Release, and build in COPR.
-  --rpm-only  Run checks and build RPM/SRPM + SHA256SUMS into dist/release-<VERSION>/.
-  --publish   Tag, push, and upload artifacts from dist/release-<VERSION>/ to GitHub Releases, then build in COPR.
+  (default)        Run checks, build RPM/SRPM, tag, push, publish GitHub Release, and build in COPR.
+  --bump VERSION   Update version across all 4 files, refresh Cargo.lock, and add a %changelog template.
+  --rpm-only       Run checks and build RPM/SRPM + SHA256SUMS into dist/release-<VERSION>/.
+  --publish        Tag, push, and upload artifacts from dist/release-<VERSION>/ to GitHub Releases, then build in COPR.
+  --clean-dist     Keep only the 2 most recent release-* directories in dist/ (standalone or with --rpm-only/--publish).
 
 A release always goes to COPR, except with --prerelease, since COPR users get it with `dnf upgrade`.
 EOF
@@ -50,13 +67,94 @@ EOF
 done
 
 SPEC_FILE="packaging/flocate.spec"
-VERSION="$(awk '/^Version:/ {print $2; exit}' "$SPEC_FILE")"
 
-# 0.5 predates the two-digit scheme and may still be republished.
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]{2}$ && "$VERSION" != "0.5" ]]; then
-  echo "ERROR: Spec Version '$VERSION' must have exactly two digits after the dot (e.g. 0.51, 0.60)." >&2
-  exit 2
+clean_dist() {
+  if [[ ! -d "$REPO_ROOT/dist" ]]; then
+    return 0
+  fi
+  mapfile -t DIRS < <(find "$REPO_ROOT/dist" -mindepth 1 -maxdepth 1 -type d -name 'release-*' | sort -V)
+  local count="${#DIRS[@]}"
+  if [[ "$count" -le 2 ]]; then
+    return 0
+  fi
+  local remove_count=$((count - 2))
+  for ((i = 0; i < remove_count; i++)); do
+    echo "==> Removing old release artifacts: ${DIRS[$i]}"
+    rm -rf "${DIRS[$i]}"
+  done
+}
+
+validate_version_format() {
+  local ver="$1"
+  if [[ ! "$ver" =~ ^[0-9]+\.[0-9]{2}$ && "$ver" != "0.5" ]]; then
+    echo "ERROR: Version '$ver' must have exactly two digits after the dot (e.g. 0.51, 0.60, 0.69)." >&2
+    exit 2
+  fi
+}
+
+bump_version() {
+  local new_ver="$1"
+  validate_version_format "$new_ver"
+  local latest_tag
+  latest_tag="$(git tag -l 'v[0-9]*' | sort -V | tail -n1)"
+  if [[ -n "$latest_tag" ]]; then
+    if [[ "$latest_tag" == "v$new_ver" || "$(printf '%s\n' "$latest_tag" "v$new_ver" | sort -V | tail -n1)" != "v$new_ver" ]]; then
+      echo "ERROR: New version $new_ver must be newer than the latest tag $latest_tag." >&2
+      exit 2
+    fi
+  fi
+
+  local today_iso today_rpm
+  today_iso="$(date +%Y-%m-%d)"
+  today_rpm="$(LC_ALL=C date '+%a %b %d %Y')"
+
+  # Update packaging/flocate.spec Version, reset Release, and prepend a %changelog entry template.
+  python3 - "$SPEC_FILE" "$new_ver" "$today_rpm" <<'PY'
+import pathlib, re, sys
+spec_path = pathlib.Path(sys.argv[1])
+ver, rpm_date = sys.argv[2], sys.argv[3]
+text = spec_path.read_text(encoding="utf-8")
+text, n1 = re.subn(r"^(Version:\s+)\S+$", rf"\g<1>{ver}", text, count=1, flags=re.MULTILINE)
+text, n2 = re.subn(r"^(Release:\s+)\S+$", r"\g<1>1%{?dist}", text, count=1, flags=re.MULTILINE)
+if n1 != 1 or n2 != 1:
+    sys.exit("ERROR: Could not update Version/Release in packaging/flocate.spec")
+header = f"* {rpm_date} alun <alun@localhost> - {ver}-1\n- Release {ver}: TODO summarize changes\n\n"
+if f"- {ver}-1" not in text:
+    text, n3 = re.subn(r"(%changelog\n)", rf"\g<1>{header}", text, count=1)
+    if n3 != 1:
+        sys.exit("ERROR: Could not locate %changelog in packaging/flocate.spec")
+spec_path.write_text(text, encoding="utf-8")
+PY
+
+  sed -i "s/^pub const APP_VERSION: &str = \".*\";/pub const APP_VERSION: \&str = \"${new_ver}\";/" src/config.rs
+  sed -i "s/^\.TH FLOCATE 1 \"[^\"]*\" \"flocate [^\"]*\"/.TH FLOCATE 1 \"${today_iso}\" \"flocate ${new_ver}\"/" doc/flocate.1
+  sed -i "s/^version = \"[^\"]*\"/version = \"${new_ver}.0\"/" Cargo.toml
+
+  echo "==> Refreshing Cargo.lock..."
+  cargo check --offline --quiet
+
+  echo "==> Bumped version to ${new_ver}."
+  echo "    Edit the new %changelog entry in ${SPEC_FILE}, then commit:"
+  echo "    git add Cargo.toml Cargo.lock src/config.rs doc/flocate.1 ${SPEC_FILE}"
+  echo "    git commit -m \"Release ${new_ver}\""
+}
+
+if [[ "$MODE" == "bump" ]]; then
+  if [[ -z "$BUMP_VERSION" ]]; then
+    echo "ERROR: --bump requires a VERSION argument (e.g. --bump 0.69)." >&2
+    exit 2
+  fi
+  bump_version "$BUMP_VERSION"
+  exit 0
 fi
+
+if [[ "$CLEAN_DIST" -eq 1 && "$MODE_SET" -eq 0 ]]; then
+  clean_dist
+  exit 0
+fi
+
+VERSION="$(awk '/^Version:/ {print $2; exit}' "$SPEC_FILE")"
+validate_version_format "$VERSION"
 
 # The minor part is compared as an integer by RPM, SemVer and GitHub, so 0.6 is older than 0.51.
 # An existing tag for this version is fine: --publish may be rerun.
@@ -68,11 +166,17 @@ fi
 
 TAG="v${VERSION}"
 CARGO_VERSION="$(awk -F'"' '/^version[[:space:]]*=/ {print $2; exit}' Cargo.toml)"
+LOCK_VERSION="$(awk '/^name = "flocate"$/ {getline; if ($1 == "version") {gsub(/"/, "", $3); print $3; exit}}' Cargo.lock)"
 APP_VERSION="$(awk -F'"' '/pub const APP_VERSION/ {print $2; exit}' src/config.rs)"
 MAN_VERSION="$(awk -F'"' '/^\.TH FLOCATE / {print $4; exit}' doc/flocate.1)"
+CHANGELOG_TOP="$(awk '/^%changelog$/ {getline; print; exit}' "$SPEC_FILE")"
 
 if [[ "$CARGO_VERSION" != "${VERSION}.0" ]]; then
   echo "ERROR: Version mismatch: Cargo.toml has '$CARGO_VERSION', expected '${VERSION}.0'." >&2
+  exit 2
+fi
+if [[ "$LOCK_VERSION" != "${VERSION}.0" ]]; then
+  echo "ERROR: Version mismatch: Cargo.lock has '$LOCK_VERSION', expected '${VERSION}.0'." >&2
   exit 2
 fi
 if [[ "$APP_VERSION" != "$VERSION" ]]; then
@@ -81,6 +185,10 @@ if [[ "$APP_VERSION" != "$VERSION" ]]; then
 fi
 if [[ "$MAN_VERSION" != "flocate ${VERSION}" ]]; then
   echo "ERROR: Version mismatch: doc/flocate.1 header has '$MAN_VERSION', expected 'flocate ${VERSION}'." >&2
+  exit 2
+fi
+if [[ "$CHANGELOG_TOP" != *"- ${VERSION}-1"* ]]; then
+  echo "ERROR: Top %changelog entry in ${SPEC_FILE} does not match '${VERSION}-1': $CHANGELOG_TOP" >&2
   exit 2
 fi
 
@@ -93,11 +201,8 @@ build_rpms() {
     exit 2
   fi
 
-  echo "==> Running test suite and manpage lint..."
-  cargo test --offline
-  if command -v groff >/dev/null 2>&1; then
-    groff -man -Tutf8 -z -ww doc/flocate.1
-  fi
+  echo "==> Running shared checks (line limits, check, clippy, tests, JS, completions, licenses, groff, shellcheck, rpmlint)..."
+  ./scripts/check.sh --offline
 
   local TOPDIR
   # Not below /tmp: cargo reads configuration from all parent directories, and other users could create
@@ -136,6 +241,8 @@ build_rpms() {
     cp "${SRC_RPMS[@]}" "$OUT_DIR/"
   fi
 
+  git rev-parse HEAD > "$OUT_DIR/COMMIT"
+
   (
     cd "$OUT_DIR"
     sha256sum *.rpm > SHA256SUMS
@@ -146,11 +253,24 @@ build_rpms() {
   echo "==> Inspecting primary RPM metadata & file list:"
   rpm -qip "$OUT_DIR/$(basename "${BIN_RPMS[0]}")"
   rpm -qlp "$OUT_DIR/$(basename "${BIN_RPMS[0]}")"
+
+  if [[ "$CLEAN_DIST" -eq 1 ]]; then
+    clean_dist
+  fi
 }
 
 publish_release() {
-  if [[ ! -d "$OUT_DIR" ]] || ! compgen -G "$OUT_DIR/*.rpm" >/dev/null; then
-    echo "No prebuilt RPMs in $OUT_DIR; building first..."
+  local HEAD_SHA BUILT_SHA=""
+  HEAD_SHA="$(git rev-parse HEAD)"
+  if [[ -f "$OUT_DIR/COMMIT" ]]; then
+    BUILT_SHA="$(cat "$OUT_DIR/COMMIT")"
+  fi
+  if [[ ! -d "$OUT_DIR" ]] || ! compgen -G "$OUT_DIR/*.rpm" >/dev/null || [[ "$BUILT_SHA" != "$HEAD_SHA" ]]; then
+    if [[ -n "$BUILT_SHA" && "$BUILT_SHA" != "$HEAD_SHA" ]]; then
+      echo "==> Artifacts in $OUT_DIR were built from $BUILT_SHA, not HEAD ($HEAD_SHA); rebuilding..."
+    else
+      echo "No verified RPMs for HEAD in $OUT_DIR; building first..."
+    fi
     build_rpms
   fi
 
@@ -179,8 +299,16 @@ publish_release() {
   done
 
   if gh release view "$TAG" >/dev/null 2>&1; then
-    echo "==> GitHub Release $TAG already exists; uploading/replacing assets..."
+    echo "==> GitHub Release $TAG already exists; uploading/replacing assets and updating metadata..."
     gh release upload "$TAG" "${ASSETS[@]}" --clobber
+    local EDIT_ARGS=("$TAG" --title "flocate ${VERSION}")
+    if [[ -n "$NOTES_FILE" ]]; then
+      EDIT_ARGS+=(--notes-file "$NOTES_FILE")
+    fi
+    if [[ "$PRERELEASE" -eq 1 ]]; then
+      EDIT_ARGS+=(--prerelease)
+    fi
+    gh release edit "${EDIT_ARGS[@]}"
   else
     echo "==> Creating GitHub Release $TAG..."
     local GH_ARGS=("$TAG" "${ASSETS[@]}" --title "flocate ${VERSION}")
@@ -206,6 +334,10 @@ publish_release() {
   if ! packaging/copr-build.sh --tag "$TAG"; then
     echo "ERROR: $TAG is on GitHub but NOT in COPR. Fix the problem and run: packaging/copr-build.sh --tag $TAG" >&2
     exit 1
+  fi
+
+  if [[ "$CLEAN_DIST" -eq 1 ]]; then
+    clean_dist
   fi
 }
 

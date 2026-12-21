@@ -23,44 +23,19 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: x86_64-unknown-linux-musl
-          components: clippy
+          components: clippy, rustfmt
 
-      - name: Install musl-tools and groff
+      - name: Install musl-tools, groff, and shellcheck
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools groff-base
+          sudo apt-get install -y --no-install-recommends musl-tools groff-base shellcheck
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Check with warnings denied
-        env:
-          RUSTFLAGS: "-D warnings"
-        run: cargo check --all-targets --locked
+      - name: Run shared checks (line limits, check, clippy, tests, musl, JS, completions, licenses, groff, shellcheck)
+        run: ./scripts/check.sh --ci --musl
 
-      - name: Clippy with warnings denied
-        run: cargo clippy --all-targets --locked -- -D warnings
-
-      - name: Run full test suite
-        run: cargo test --locked
-
-      - name: Run test suite against static musl target
-        run: cargo test --locked --target x86_64-unknown-linux-musl
-
-      - name: Validate Web UI JavaScript syntax
-        run: |
-          node -e '
-            const fs = require("fs");
-            const html = fs.readFileSync("src/web/index.html", "utf8");
-            const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-            if (scripts.length === 0) process.exit(1);
-            for (const [, code] of scripts) new Function(code);
-            console.log("Web UI JS syntax OK");
-          '
-
-      - name: Check that all third-party licenses are available
-        run: python3 packaging/third-party-licenses.py > /dev/null
-
-      - name: Lint manpage with groff
-        run: |
-          groff -man -Tutf8 -z -ww doc/flocate.1
+      - name: Check formatting with rustfmt (advisory)
+        continue-on-error: true
+        run: cargo fmt --all -- --check

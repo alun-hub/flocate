@@ -48,9 +48,12 @@ All five locations **must** match before building:
 ## Procedure
 
 ### 1. Bump Version & Changelog (if releasing a new version)
-1. Update the version in all four files listed above (`packaging/flocate.spec`, `src/config.rs`, `doc/flocate.1`, `Cargo.toml`).
-2. Add a new `%changelog` entry at the top of `packaging/flocate.spec` (reset `Release:` to `1%{?dist}`).
-3. Refresh `Cargo.lock` (`cargo test --offline`) and lint the manpage (`groff -man -Tutf8 -z -ww doc/flocate.1`).
+1. Run the bump helper to update all four files, set the manpage date, refresh `Cargo.lock`, and insert a `%changelog` template (with `Release:` reset to `1%{?dist}`):
+   ```bash
+   ./.agents/skills/flocate-release/scripts/release.sh --bump <VERSION>
+   ```
+2. Replace the `TODO` placeholder in the new `%changelog` entry at the top of `packaging/flocate.spec`.
+3. Run `./scripts/check.sh --offline` (also run automatically by `release.sh`).
 4. Commit the version bump:
    ```bash
    git add Cargo.toml Cargo.lock src/config.rs doc/flocate.1 packaging/flocate.spec
@@ -67,10 +70,10 @@ Run the bundled helper script [scripts/release.sh](./scripts/release.sh) in
 ```
 
 The script automatically:
-- Verifies clean `git status` and version parity across all 4 files.
-- Runs `cargo test --offline` and `groff` manpage checks.
+- Verifies clean `git status`, version parity across all 4 files plus `Cargo.lock`, and that the top `%changelog` entry matches `<VERSION>-1`.
+- Runs `./scripts/check.sh --offline` (line limit `< 1000`, `cargo check`, `clippy`, tests, Web UI JS syntax, completions drift, `third-party-licenses.py --check-spec`, `groff`, `shellcheck`, `rpmlint`).
 - Creates the source tarball and the vendored crates from `HEAD` via `packaging/make-sources.sh`.
-- Runs `rpmbuild -ba` in an isolated `_topdir` (`~/.cache/flocate-build/rpmbuild-*`) and copies the resulting `.rpm`, `.src.rpm`, and `SHA256SUMS` into `dist/release-<VERSION>/`.
+- Runs `rpmbuild -ba` in an isolated `_topdir` (`~/.cache/flocate-build/rpmbuild-*`), copies the resulting `.rpm`, `.src.rpm`, and `SHA256SUMS` into `dist/release-<VERSION>/`, and records `HEAD` in `dist/release-<VERSION>/COMMIT`.
 - Prints `rpm -qip` and `rpm -qlp` so you can verify packaged files and metadata.
 
 > **Sandbox note:** `rpmbuild` and `cargo test --offline` run offline, while
@@ -94,6 +97,8 @@ Optional flags:
 - `--publish`: Reuse already-built artifacts in `dist/release-<VERSION>/` (or build if missing), create/push annotated tag `v<VERSION>`, and publish/update the GitHub Release via `gh release create` with the `.rpm`, `.src.rpm`, and `SHA256SUMS` attached.
 - `--notes-file <PATH>`: Use a custom release notes markdown file (defaults to `--generate-notes`).
 - `--prerelease`: Mark the GitHub Release as a pre-release. The only case where COPR is skipped.
+- `--clean-dist`: Remove old `dist/release-*` directories, keeping only the 2 most recent.
+- `--publish` verifies `dist/release-<VERSION>/COMMIT` matches `HEAD` and rebuilds if stale or missing. If the GitHub Release already exists (e.g. from CI), it uploads with `--clobber` and updates title/notes/prerelease metadata via `gh release edit`.
 
 ### 4. Verify Release
 Confirm the release URL and downloadable assets:
