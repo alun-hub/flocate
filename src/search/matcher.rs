@@ -498,8 +498,9 @@ fn score_subsequence_from(term: &QueryTerm, candidate: &[u8], start: usize) -> O
     let mut skipped_non_sep: usize = 0;
     let mut boundary_hits: usize = 0;
     let mut consecutive_run: i32 = 0;
-    // Whether a word was entered in the middle, instead of at its first letter.
-    let mut enters_mid_word = !is_word_start(candidate, start);
+    let starts_mid_word = !is_word_start(candidate, start);
+    // Whether a later word was entered in the middle, instead of at its first letter.
+    let mut enters_mid_word = false;
 
     for (ni, &nb) in needle.iter().enumerate() {
         // For phrases, a space in the query should match a separator in the candidate.
@@ -590,13 +591,19 @@ fn score_subsequence_from(term: &QueryTerm, candidate: &[u8], start: usize) -> O
     let extra_tail = candidate.len().saturating_sub(ci).min(48) as i32;
     score -= extra_tail * 3;
 
-    // Abbreviations (`mgmt` -> `management`) and single left-out letters are likely meant.
-    if enters_mid_word && skipped_non_sep > 1 {
+    // Abbreviations (`mgmt` -> `management`) and a left-out letter in one word (`confg` -> `myconfig`) are
+    // likely meant.
+    if enters_mid_word && skipped_non_sep > 0 || starts_mid_word && skipped_non_sep > 1 {
         // 300 to 900, which is less than any misspelled word gets.
         let score = 300 + (score.clamp(2_400, 4_800) - 2_400) / 4;
         return Some(MatchScore { score, kind: MatchKind::Scattered });
     }
-    Some(MatchScore { score: score.max(3_400), kind: MatchKind::Subsequence })
+    // With several letters left out, the lead over misspelled words (at most 2600) must be less than what noisy
+    // directories cost. Otherwise copies hide the user's own files.
+    if skipped_non_sep > 1 && !is_acronym {
+        score -= 1_200;
+    }
+    Some(MatchScore { score: score.max(2_700), kind: MatchKind::Subsequence })
 }
 
 fn subsequence_positions(candidate: &[u8], lower_needle: &[u8]) -> Option<Vec<usize>> {
@@ -921,6 +928,7 @@ mod tests {
         for (query, name, kind) in [
             ("ngnix", "config-unix.h.cmake", Scattered),
             ("ngnix", "SyncEngineWidget-x", Scattered),
+            ("ngnix", "nonblocking_unix.go", Scattered), // one letter, but in the middle of another word
             ("ngnix", "nginx.conf", Typo),
             ("minfil", "Min Fil.pdf", Subsequence),
             ("mcf", "MyConfigFile.rs", Subsequence),
@@ -936,6 +944,10 @@ mod tests {
         let typo = match_term(&term("dokumnet"), b"a-b-c-d-e-f-g-h-i-document").unwrap();
         assert_eq!((scattered.kind, typo.kind), (Scattered, Typo));
         assert!(0 < scattered.score && scattered.score < typo.score);
+        // Left-out letters still beat a misspelled word, but not by more than noisy directories cost.
+        let left_out = match_term(&term("ngnix"), b"nginx.nix").unwrap();
+        let typo = match_term(&term("ngnix"), b"nginx.conf").unwrap();
+        assert!((1..2_000).contains(&(left_out.score - typo.score)));
         // Fuzzy finds them as well, since it only leaves out misspelled words.
         assert!(match_term_with_mode(&term("ngnix"), b"config-unix.h", MatchMode::Fuzzy).is_some());
     }
