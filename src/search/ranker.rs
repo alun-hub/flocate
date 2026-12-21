@@ -407,7 +407,7 @@ fn scale_central_bonus(bonus: i32, kind: MatchKind) -> i32 {
         MatchKind::Exact | MatchKind::ExactStem => bonus.min(500),
         MatchKind::Prefix => bonus,
         MatchKind::Substring => bonus / 2,
-        MatchKind::Subsequence | MatchKind::Typo => bonus / 4,
+        MatchKind::Subsequence | MatchKind::Typo | MatchKind::Scattered => bonus / 4,
     }
 }
 

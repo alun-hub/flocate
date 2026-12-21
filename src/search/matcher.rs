@@ -76,6 +76,8 @@ impl MatchMode {
 /// Kind of match achieved for a term against a candidate byte slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MatchKind {
+    /// All letters in order, but spread out in the middle of words (`ngnix` in `config-unix.h`).
+    Scattered,
     Typo,
     Subsequence,
     Substring,
@@ -85,7 +87,7 @@ pub enum MatchKind {
 }
 
 impl MatchKind {
-    /// Coarse tier for jumping between match levels in TUI (0 = Exact .. 4 = Typo).
+    /// Coarse tier for jumping between match levels in TUI (0 = Exact .. 5 = Scattered).
     pub const fn tier(self) -> u8 {
         match self {
             Self::Exact | Self::ExactStem => 0,
@@ -93,6 +95,7 @@ impl MatchKind {
             Self::Substring => 2,
             Self::Subsequence => 3,
             Self::Typo => 4,
+            Self::Scattered => 5,
         }
     }
 
@@ -103,6 +106,7 @@ impl MatchKind {
             Self::Substring => "Substring",
             Self::Subsequence => "Fuzzy",
             Self::Typo => "Typo",
+            Self::Scattered => "Scattered",
         }
     }
 }
@@ -174,6 +178,7 @@ pub fn match_term(term: &QueryTerm, candidate: &[u8]) -> Option<MatchScore> {
 /// 4. Tight fuzzy subsequence (with low penalty for skipping separators so `minfil` -> `Min Fil.pdf`)
 /// 5. Typo-tolerant Optimal String Alignment (Damerau-Levenshtein) on subwords
 ///    (split on `.`, `_`, `-`, space, `/` and CamelCase transitions, plus adjacent subword pairs).
+/// 6. Scattered subsequence, which is more likely a coincidence than a misspelled word is
 pub fn match_term_with_mode(
     term: &QueryTerm,
     candidate: &[u8],
@@ -263,12 +268,9 @@ pub fn match_term_with_mode(
     }
 
     // 4. Tight fuzzy subsequence match
-    if let Some(seq) = fuzzy_subsequence_match(term, candidate) {
-        return Some(seq);
-    }
-
-    if mode == MatchMode::Fuzzy {
-        return None;
+    let seq = fuzzy_subsequence_match(term, candidate);
+    if mode == MatchMode::Fuzzy || seq.is_some_and(|m| m.kind == MatchKind::Subsequence) {
+        return seq;
     }
 
     // 5. Typo tolerance via Optimal String Alignment (Damerau-Levenshtein) on subwords
@@ -278,7 +280,8 @@ pub fn match_term_with_mode(
         }
     }
 
-    None
+    // 6. Scattered subsequence match
+    seq
 }
 
 /// Returns byte indices in `candidate` that should be highlighted for `terms` (only called on displayed results).
@@ -464,7 +467,7 @@ fn fuzzy_subsequence_match(term: &QueryTerm, candidate: &[u8]) -> Option<MatchSc
 
     // Try starting from each occurrence of needle[0] (prioritizing word starts) and keep the best score.
     let first = needle[0];
-    let mut best_score: Option<i32> = None;
+    let mut best: Option<MatchScore> = None;
 
     for start in 0..=(candidate.len() - needle.len()) {
         if candidate[start].to_ascii_lowercase() != first {
@@ -472,24 +475,21 @@ fn fuzzy_subsequence_match(term: &QueryTerm, candidate: &[u8]) -> Option<MatchSc
         }
         // To keep search fast on very long filenames, only try alternative start points that are word starts
         // after the first occurrence.
-        if best_score.is_some() && !is_word_start(candidate, start) {
+        if best.is_some() && !is_word_start(candidate, start) {
             continue;
         }
 
-        if let Some(sc) = score_subsequence_from(term, candidate, start) {
-            if best_score.is_none_or(|b| sc > b) {
-                best_score = Some(sc);
+        if let Some(found) = score_subsequence_from(term, candidate, start) {
+            if best.is_none_or(|b| found.score > b.score) {
+                best = Some(found);
             }
         }
     }
 
-    best_score.map(|score| MatchScore {
-        score,
-        kind: MatchKind::Subsequence,
-    })
+    best
 }
 
-fn score_subsequence_from(term: &QueryTerm, candidate: &[u8], start: usize) -> Option<i32> {
+fn score_subsequence_from(term: &QueryTerm, candidate: &[u8], start: usize) -> Option<MatchScore> {
     let needle = &term.lower;
     let raw = term.raw.as_bytes();
     let mut ci = start;
@@ -498,6 +498,8 @@ fn score_subsequence_from(term: &QueryTerm, candidate: &[u8], start: usize) -> O
     let mut skipped_non_sep: usize = 0;
     let mut boundary_hits: usize = 0;
     let mut consecutive_run: i32 = 0;
+    // Whether a word was entered in the middle, instead of at its first letter.
+    let mut enters_mid_word = !is_word_start(candidate, start);
 
     for (ni, &nb) in needle.iter().enumerate() {
         // For phrases, a space in the query should match a separator in the candidate.
@@ -539,6 +541,8 @@ fn score_subsequence_from(term: &QueryTerm, candidate: &[u8], start: usize) -> O
                 score += 110 + (consecutive_run.min(5) * 20);
             } else {
                 consecutive_run = 0;
+                let new_word = (prev + 1..=matched_idx).any(|i| is_word_start(candidate, i));
+                enters_mid_word |= new_word && !is_word_start(candidate, matched_idx);
                 for &skipped in &candidate[prev + 1..matched_idx] {
                     if is_separator(skipped) {
                         // Very small penalty for skipping separators so `minfil` -> `Min Fil.pdf` ranks high!
@@ -586,7 +590,13 @@ fn score_subsequence_from(term: &QueryTerm, candidate: &[u8], start: usize) -> O
     let extra_tail = candidate.len().saturating_sub(ci).min(48) as i32;
     score -= extra_tail * 3;
 
-    Some(score.max(3_400))
+    // Abbreviations (`mgmt` -> `management`) and single left-out letters are likely meant.
+    if enters_mid_word && skipped_non_sep > 1 {
+        // 300 to 900, which is less than any misspelled word gets.
+        let score = 300 + (score.clamp(2_400, 4_800) - 2_400) / 4;
+        return Some(MatchScore { score, kind: MatchKind::Scattered });
+    }
+    Some(MatchScore { score: score.max(3_400), kind: MatchKind::Subsequence })
 }
 
 fn subsequence_positions(candidate: &[u8], lower_needle: &[u8]) -> Option<Vec<usize>> {
@@ -903,6 +913,31 @@ mod tests {
         let t_extra = term("conffig");
         let m_extra = match_term(&t_extra, b"config.toml").expect("conffig should match config.toml");
         assert_eq!(m_extra.kind, MatchKind::Typo);
+    }
+
+    #[test]
+    fn scattered_letters_rank_below_misspelled_words() {
+        use MatchKind::*;
+        for (query, name, kind) in [
+            ("ngnix", "config-unix.h.cmake", Scattered),
+            ("ngnix", "SyncEngineWidget-x", Scattered),
+            ("ngnix", "nginx.conf", Typo),
+            ("minfil", "Min Fil.pdf", Subsequence),
+            ("mcf", "MyConfigFile.rs", Subsequence),
+            ("mgmt", "management.py", Subsequence),
+            ("documnt", "Document 2026.pdf", Subsequence),
+            ("confg", "myconfig.toml", Subsequence), // only one letter is left out
+            ("infil", "Min Fil.pdf", Subsequence),   // only the space is left out
+        ] {
+            assert_eq!(match_term(&term(query), name.as_bytes()).map(|m| m.kind), Some(kind), "{query} {name}");
+        }
+        // Even the best scattered match has a lower score than the worst misspelled one.
+        let scattered = match_term(&term("ngnix"), b"angnaaix").unwrap();
+        let typo = match_term(&term("dokumnet"), b"a-b-c-d-e-f-g-h-i-document").unwrap();
+        assert_eq!((scattered.kind, typo.kind), (Scattered, Typo));
+        assert!(0 < scattered.score && scattered.score < typo.score);
+        // Fuzzy finds them as well, since it only leaves out misspelled words.
+        assert!(match_term_with_mode(&term("ngnix"), b"config-unix.h", MatchMode::Fuzzy).is_some());
     }
 
     #[test]

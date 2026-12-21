@@ -410,7 +410,7 @@ The file with the names and metadata that searches use, so that the disk does no
 The first screen of the TUI and the Web UI, with only a search field.
 .TP
 .B Match tier
-A group of results that match equally well: Exact, Prefix (the name starts with the query), Substring, Fuzzy and Typo. Results are ordered roughly by tier, and Alt+Up and Alt+Down jump between them.
+A group of results that match equally well: Exact, Prefix (the name starts with the query), Substring, Fuzzy, Typo, and last Scattered (the letters are spread out in the middle of words, often a coincidence). Results are ordered roughly by tier, and Alt+Up and Alt+Down jump between them.
 .TP
 .B Noise
 Directories with copies or generated files, which are ranked lower. See
@@ -481,7 +481,7 @@ Cycle through or choose the match mode: Exact, Substring, Fuzzy or Broad (see
 .BR "MATCH MODES" ).
 .TP
 .B Alt+Down / Alt+Up / Ctrl+Down / Ctrl+Up / F4
-Jump selection directly to the next or previous match tier (Exact -> Prefix -> Substring -> Fuzzy -> Typo).
+Jump selection directly to the next or previous match tier (Exact -> Prefix -> Substring -> Fuzzy -> Typo -> Scattered).
 .TP
 .B Ctrl+G
 Toggle inline
@@ -596,7 +596,7 @@ are taken from your own index, which is normally updated more often and follows 
 .PP
 The TUI and the Web UI show which indexes are searched and when they were updated. They keep using the system index that existed when they were started.
 .SH RANKING
-The best matches are shown first: names that are exactly the query, then names that start with it, contain it, and finally fuzzy and misspelled matches. Within this order, shorter paths, recently changed files and files below the current directory or
+The best matches are shown first: names that are exactly the query, then names that start with it, contain it, then fuzzy and misspelled matches, and finally names where the letters are only scattered in the middle of words. Within this order, shorter paths, recently changed files and files below the current directory or
 .B $HOME
 are preferred.
 .PP

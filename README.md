@@ -173,7 +173,7 @@ Times and sizes are read from the disk, so recent changes count. Only when more 
 | Content search, grep | Searches for text inside files (`/text` or `-g`). The other words decide which files are read. |
 | Index | The file with names and metadata that searches use. New files are found after the next update. |
 | Personal / system index | The index of your own files, and the one root builds of the whole computer for all users. |
-| Match tier | Results that match equally well: Exact, Prefix (the name starts with the query), Substring, Fuzzy, Typo. `Alt+↓`/`Alt+↑` jump between them. |
+| Match tier | Results that match equally well: Exact, Prefix (the name starts with the query), Substring, Fuzzy, Typo, and last Scattered (the letters are spread out in the middle of words, often a coincidence). `Alt+↓`/`Alt+↑` jump between them. |
 | Noise | Directories with copies or generated files, such as `node_modules` and container storage. They are ranked lower. |
 | Phrase | Words in quotation marks, which must stand together: `"min fil"`. |
 | Type | Kind of file, e.g. `@conf` for configuration. `man flocate` explains all types. |
@@ -226,7 +226,7 @@ a list, so it has no preview, match modes, sorting or disk usage: use **Show all
 | `↑` / `↓` / `Ctrl+K` / `Ctrl+J` | Move selection | Move selection (`↑` / `↓`) |
 | `Tab` / `Shift+Tab` / `Alt+1..8` | Switch file type filter pill | Toggle `@type` filter inline (`Alt+1..8` or click a name) |
 | `F3` / `Ctrl+F` / `Alt+E,S,F,B` | Switch match mode (`Exact`, `Substring`, `Fuzzy`, `Broad`) | Switch match mode (`F3`, `Alt+E,S,F,B`, or click the scale) |
-| `Alt+↓` / `Alt+↑` / `F4` | Jump between match tiers (`Exact` → `Prefix` → `Substring` → `Fuzzy` → `Typo`) | Same, or click a kind of match above the results |
+| `Alt+↓` / `Alt+↑` / `F4` | Jump between match tiers (`Exact` → `Prefix` → `Substring` → `Fuzzy` → `Typo` → `Scattered`) | Same, or click a kind of match above the results |
 | `Ctrl+G` (or type `/text`) | Toggle inline content grep inside matching files | Toggle inline content grep |
 | `Alt+N` / `Alt+P` | Next / previous match inside the selected file | Same, or click `Previous` / `Next` above the preview |
 | – | The preview shows all matches in a file, so `--all-matches` is only for the command line, where there is no preview | Same |
