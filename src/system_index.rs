@@ -55,7 +55,9 @@ impl SystemIndexWatcher {
 /// Open ONLY the hardcoded system index, then permanently drop elevated privileges BEFORE returning or
 /// validating it. With `watch`, also return a way to get newer versions. Must be called before any thread
 /// is started.
-pub fn open_system_index_and_drop(watch: bool) -> (Result<IndexFile, IndexError>, Option<SystemIndexWatcher>) {
+pub fn open_system_index_and_drop(
+    watch: bool,
+) -> (Result<IndexFile, IndexError>, Option<SystemIndexWatcher>) {
     struct DropGuard;
     impl Drop for DropGuard {
         fn drop(&mut self) {
@@ -68,12 +70,20 @@ pub fn open_system_index_and_drop(watch: bool) -> (Result<IndexFile, IndexError>
 
     let (opened, helper) = {
         let _guard = DropGuard;
-        let helper = if watch && has_elevated_egid() { start_helper().ok() } else { None };
+        let helper = if watch && has_elevated_egid() {
+            start_helper().ok()
+        } else {
+            None
+        };
         (open_file(), helper)
     };
     // Privileges are now permanently dropped.
 
-    let seen = opened.as_ref().ok().and_then(|f| f.metadata().ok()).map(|m| fingerprint(&m));
+    let seen = opened
+        .as_ref()
+        .ok()
+        .and_then(|f| f.metadata().ok())
+        .map(|m| fingerprint(&m));
     let index = match opened {
         Ok(file) => IndexFile::from_file(file),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -85,7 +95,10 @@ pub fn open_system_index_and_drop(watch: bool) -> (Result<IndexFile, IndexError>
 }
 
 fn open_file() -> io::Result<File> {
-    OpenOptions::new().read(true).custom_flags(OPEN_FLAGS).open(SYSTEM_DB_PATH)
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(OPEN_FLAGS)
+        .open(SYSTEM_DB_PATH)
 }
 
 /// Start the process that keeps the group, and return the socket to it. It ends with this process.
@@ -117,7 +130,10 @@ fn start_helper() -> io::Result<OwnedFd> {
         },
         _ => {}
     }
-    let timeout = libc::timeval { tv_sec: 2, tv_usec: 0 };
+    let timeout = libc::timeval {
+        tv_sec: 2,
+        tv_usec: 0,
+    };
     // SAFETY: the option value is a `timeval` of the given size.
     unsafe {
         libc::setsockopt(
@@ -138,8 +154,15 @@ struct ControlBuffer([u8; 64]);
 const FD_LEN: libc::c_uint = size_of::<RawFd>() as libc::c_uint;
 
 /// Build the message that carries one byte and possibly a descriptor, and pass it to `call`.
-unsafe fn with_message<T>(byte: &mut u8, control: &mut ControlBuffer, call: impl FnOnce(&mut libc::msghdr) -> T) -> T {
-    let mut iov = libc::iovec { iov_base: (&raw mut *byte).cast(), iov_len: 1 };
+unsafe fn with_message<T>(
+    byte: &mut u8,
+    control: &mut ControlBuffer,
+    call: impl FnOnce(&mut libc::msghdr) -> T,
+) -> T {
+    let mut iov = libc::iovec {
+        iov_base: (&raw mut *byte).cast(),
+        iov_len: 1,
+    };
     let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
@@ -171,7 +194,9 @@ unsafe fn serve(socket: RawFd, path: &std::ffi::CStr) -> ! {
                     (*header).cmsg_level = libc::SOL_SOCKET;
                     (*header).cmsg_type = libc::SCM_RIGHTS;
                     (*header).cmsg_len = libc::CMSG_LEN(FD_LEN) as _;
-                    libc::CMSG_DATA(header).cast::<RawFd>().write_unaligned(file);
+                    libc::CMSG_DATA(header)
+                        .cast::<RawFd>()
+                        .write_unaligned(file);
                 }
                 libc::sendmsg(socket, msg, libc::MSG_NOSIGNAL);
             });
@@ -211,7 +236,9 @@ fn request_file(socket: RawFd) -> io::Result<Option<File>> {
             {
                 return Ok(None);
             }
-            Ok(Some(File::from_raw_fd(libc::CMSG_DATA(header).cast::<RawFd>().read_unaligned())))
+            Ok(Some(File::from_raw_fd(
+                libc::CMSG_DATA(header).cast::<RawFd>().read_unaligned(),
+            )))
         })
     }
 }
@@ -236,7 +263,10 @@ mod tests {
         let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
         unsafe {
             let kind = libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC;
-            assert_eq!(libc::socketpair(libc::AF_UNIX, kind, 0, fds.as_mut_ptr()), 0);
+            assert_eq!(
+                libc::socketpair(libc::AF_UNIX, kind, 0, fds.as_mut_ptr()),
+                0
+            );
             let child = libc::fork();
             assert!(child >= 0);
             if child == 0 {

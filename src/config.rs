@@ -41,9 +41,8 @@ pub const DEFAULT_EXCLUDED_FS_TYPES: &[&str] = &[
 ];
 
 /// Filesystems where every file typically reports executable mode bits.
-pub const IGNORE_EXEC_MODE_FS_TYPES: &[&str] = &[
-    "vfat", "exfat", "ntfs", "ntfs3", "msdos", "fuseblk",
-];
+pub const IGNORE_EXEC_MODE_FS_TYPES: &[&str] =
+    &["vfat", "exfat", "ntfs", "ntfs3", "msdos", "fuseblk"];
 
 /// Default Btrfs snapshot directory names to skip.
 pub const DEFAULT_SNAPSHOT_DIRS: &[&str] = &[".snapshots", "@snapshots"];
@@ -248,8 +247,14 @@ impl RuntimeConfig {
         custom_roots: Vec<PathBuf>,
         threads: Option<usize>,
     ) -> Self {
-        Self::from_file_config(None, FileConfig::default(), custom_db, custom_roots, threads)
-            .expect("empty FileConfig is always valid")
+        Self::from_file_config(
+            None,
+            FileConfig::default(),
+            custom_db,
+            custom_roots,
+            threads,
+        )
+        .expect("empty FileConfig is always valid")
     }
 
     /// Load `config.toml` (from `--config` or default location) and merge with CLI overrides.
@@ -276,9 +281,8 @@ impl RuntimeConfig {
                         default_cfg_path.display()
                     )
                 })?;
-                let parsed: FileConfig = toml::from_str(&content).map_err(|e| {
-                    format!("Invalid TOML in {}: {e}", default_cfg_path.display())
-                })?;
+                let parsed: FileConfig = toml::from_str(&content)
+                    .map_err(|e| format!("Invalid TOML in {}: {e}", default_cfg_path.display()))?;
                 (Some(default_cfg_path), parsed)
             } else {
                 (None, FileConfig::default())
@@ -367,20 +371,37 @@ impl RuntimeConfig {
         }
 
         mix(&mut h, b"flocate-rules-v2");
-        mix(&mut h, if self.skip_snapshots { b"snap:1" } else { b"snap:0" });
+        mix(
+            &mut h,
+            if self.skip_snapshots {
+                b"snap:1"
+            } else {
+                b"snap:0"
+            },
+        );
 
         for fs in DEFAULT_EXCLUDED_FS_TYPES {
             mix(&mut h, fs.as_bytes());
         }
 
-        let mut extra_fs: Vec<&str> = self.exclude.extra_fs_types.iter().map(String::as_str).collect();
+        let mut extra_fs: Vec<&str> = self
+            .exclude
+            .extra_fs_types
+            .iter()
+            .map(String::as_str)
+            .collect();
         extra_fs.sort_unstable();
         mix(&mut h, b"extra_fs:");
         for fs in extra_fs {
             mix(&mut h, fs.as_bytes());
         }
 
-        let mut allow_fs: Vec<&str> = self.exclude.allowed_fs_types.iter().map(String::as_str).collect();
+        let mut allow_fs: Vec<&str> = self
+            .exclude
+            .allowed_fs_types
+            .iter()
+            .map(String::as_str)
+            .collect();
         allow_fs.sort_unstable();
         mix(&mut h, b"allow_fs:");
         for fs in allow_fs {
@@ -392,7 +413,12 @@ impl RuntimeConfig {
             mix(&mut h, p);
         }
 
-        let mut ex_names: Vec<&[u8]> = self.exclude.excluded_dir_names.iter().map(Vec::as_slice).collect();
+        let mut ex_names: Vec<&[u8]> = self
+            .exclude
+            .excluded_dir_names
+            .iter()
+            .map(Vec::as_slice)
+            .collect();
         ex_names.sort_unstable();
         mix(&mut h, b"ex_name:");
         for n in ex_names {
@@ -626,11 +652,18 @@ code = ["astro"]
 
         assert_eq!(cfg_a.threads, 4);
         assert!(cfg_a.exclude.is_excluded_dir(b"/tmp/ignored/sub", b"sub"));
-        assert!(cfg_a.exclude.is_excluded_dir(b"/home/u/SteamLibrary", b"SteamLibrary"));
+        assert!(
+            cfg_a
+                .exclude
+                .is_excluded_dir(b"/home/u/SteamLibrary", b"SteamLibrary")
+        );
         assert!(!cfg_a.exclude.is_excluded_fs_type("tmpfs"));
         assert!(cfg_a.exclude.is_excluded_fs_type("iso9660"));
         assert_eq!(cfg_a.classify.custom_noise.get(&b"build"[..]), Some(&0));
-        assert_eq!(cfg_a.classify.custom_noise.get(&b"my_noisy_dir"[..]), Some(&3));
+        assert_eq!(
+            cfg_a.classify.custom_noise.get(&b"my_noisy_dir"[..]),
+            Some(&3)
+        );
         assert_eq!(
             cfg_a.classify.custom_exts.get(&b"nix"[..]),
             Some(&TypeFlags::CONF)

@@ -30,10 +30,7 @@ impl QueryTerm {
         let char_mask = compute_alnum_mask(&lower);
 
         let effective_len = if is_phrase {
-            lower
-                .iter()
-                .filter(|b| !b.is_ascii_whitespace())
-                .count()
+            lower.iter().filter(|b| !b.is_ascii_whitespace()).count()
         } else {
             lower.len()
         };
@@ -102,7 +99,12 @@ impl Query {
 
         for ex in cli_excludes {
             if !ex.is_empty() {
-                query.excludes.push(ex.as_bytes().iter().map(|b| b.to_ascii_lowercase()).collect());
+                query.excludes.push(
+                    ex.as_bytes()
+                        .iter()
+                        .map(|b| b.to_ascii_lowercase())
+                        .collect(),
+                );
             }
         }
 
@@ -144,7 +146,12 @@ impl Query {
             }
             if let Some(rest) = arg.strip_prefix('!') {
                 if !rest.is_empty() {
-                    query.excludes.push(rest.as_bytes().iter().map(|b| b.to_ascii_lowercase()).collect());
+                    query.excludes.push(
+                        rest.as_bytes()
+                            .iter()
+                            .map(|b| b.to_ascii_lowercase())
+                            .collect(),
+                    );
                     continue;
                 }
             }
@@ -207,7 +214,12 @@ impl Query {
                 }
                 if let Some(rest) = tok.strip_prefix('!') {
                     if !rest.is_empty() {
-                        query.excludes.push(rest.as_bytes().iter().map(|b| b.to_ascii_lowercase()).collect());
+                        query.excludes.push(
+                            rest.as_bytes()
+                                .iter()
+                                .map(|b| b.to_ascii_lowercase())
+                                .collect(),
+                        );
                         continue;
                     }
                 }
@@ -267,8 +279,13 @@ mod tests {
             "@conf".to_string(),
             "!bak".to_string(),
         ];
-        let q = Query::from_cli(&args, &["lib".to_string()], &["old".to_string()], Some("/etc/"))
-            .unwrap();
+        let q = Query::from_cli(
+            &args,
+            &["lib".to_string()],
+            &["old".to_string()],
+            Some("/etc/"),
+        )
+        .unwrap();
 
         assert_eq!(q.terms.len(), 3);
         assert!(!q.terms[0].is_phrase);
@@ -297,7 +314,10 @@ mod tests {
         let cli = |arg: &str| Query::from_cli(&[arg.to_string()], &[], &[], None);
         assert!(cli("size:big").is_err());
         assert!(Query::parse_str("size:big").problem.is_some());
-        for query in [cli("\"size:big\"").unwrap(), Query::parse_str("\"size:big\"")] {
+        for query in [
+            cli("\"size:big\"").unwrap(),
+            Query::parse_str("\"size:big\""),
+        ] {
             assert!(query.filter.is_empty() && query.problem.is_none());
             assert_eq!(query.terms.len(), 1);
         }

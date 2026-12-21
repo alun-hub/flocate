@@ -6,8 +6,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use crate::classify::TypeFlags;
-use crate::search::content::CompiledNeedle;
 use crate::output::{format_bytes, format_timestamp_local, sanitize_for_terminal};
+use crate::search::content::CompiledNeedle;
 
 const MAX_PREVIEW_BYTES: usize = 8 * 1024;
 const MAX_TEXT_VIEW_BYTES: u64 = 2 * 1024 * 1024;
@@ -60,8 +60,17 @@ impl TextView {
 
     fn from_bytes(data: Vec<u8>, truncated: bool, pattern: Option<&str>) -> Self {
         let mut starts = vec![0];
-        starts.extend(memchr::memchr_iter(b'\n', &data).map(|p| p + 1).filter(|&p| p < data.len()));
-        let mut view = Self { data, starts, matches: Vec::new(), truncated };
+        starts.extend(
+            memchr::memchr_iter(b'\n', &data)
+                .map(|p| p + 1)
+                .filter(|&p| p < data.len()),
+        );
+        let mut view = Self {
+            data,
+            starts,
+            matches: Vec::new(),
+            truncated,
+        };
         if let Some(pattern) = pattern.map(str::trim).filter(|p| !p.is_empty()) {
             let needle = CompiledNeedle::new(pattern);
             view.matches = (0..view.line_count())
@@ -89,7 +98,11 @@ impl TextView {
     pub fn line(&self, idx: usize) -> String {
         let raw = self.raw_line(idx);
         let raw = &raw[..raw.len().min(MAX_PREVIEW_LINE_BYTES)];
-        sanitize_for_terminal(String::from_utf8_lossy(raw).replace('\t', "    ").as_bytes())
+        sanitize_for_terminal(
+            String::from_utf8_lossy(raw)
+                .replace('\t', "    ")
+                .as_bytes(),
+        )
     }
 }
 
@@ -331,7 +344,10 @@ mod tests {
         assert!(v.line(2).starts_with("    x ") && !v.line(2).contains('\x1b'));
         assert_eq!(v.line(3), "last");
         assert_eq!(load(b"a\nb\n", None).line_count(), 2);
-        assert_eq!(load("x\nSÖKORD\nsökord".as_bytes(), Some("sökord")).matches, vec![1, 2]);
+        assert_eq!(
+            load("x\nSÖKORD\nsökord".as_bytes(), Some("sökord")).matches,
+            vec![1, 2]
+        );
     }
 
     #[test]

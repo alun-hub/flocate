@@ -74,7 +74,11 @@ fn scattered_letters_rank_below_misspelled_words() {
         ("confg", "myconfig.toml", Subsequence), // only one letter is left out
         ("infil", "Min Fil.pdf", Subsequence),   // only the space is left out
     ] {
-        assert_eq!(match_term(&term(query), name.as_bytes()).map(|m| m.kind), Some(kind), "{query} {name}");
+        assert_eq!(
+            match_term(&term(query), name.as_bytes()).map(|m| m.kind),
+            Some(kind),
+            "{query} {name}"
+        );
     }
     // Even the best scattered match has a lower score than the worst misspelled one.
     let scattered = match_term(&term("ngnix"), b"angnaaix").unwrap();
@@ -100,7 +104,11 @@ fn swapped_letters_rank_above_other_misspellings() {
         ("raedm", "readme", false),
         ("ab", "ba", true),
     ] {
-        assert_eq!(is_swapped(query.as_bytes(), word.as_bytes()), swapped, "{query} {word}");
+        assert_eq!(
+            is_swapped(query.as_bytes(), word.as_bytes()),
+            swapped,
+            "{query} {word}"
+        );
     }
     let score = |query: &str, name: &str| match_term(&term(query), name.as_bytes()).unwrap().score;
     assert!(score("raedme", "README.md") > score("reabme", "README.md") + 700);
@@ -183,7 +191,9 @@ fn wildcards_match_whole_names() {
     let matches = |pattern: &str, name: &str| {
         let term = QueryTerm::new(pattern.to_string(), false);
         assert!(term.is_glob);
-        MatchMode::ALL.iter().all(|&m| match_term_with_mode(&term, name.as_bytes(), m).is_some())
+        MatchMode::ALL
+            .iter()
+            .all(|&m| match_term_with_mode(&term, name.as_bytes(), m).is_some())
     };
     for (pattern, name) in [
         ("*.conf", "nginx.conf"),
@@ -198,9 +208,13 @@ fn wildcards_match_whole_names() {
     ] {
         assert!(matches(pattern, name), "{pattern} {name}");
     }
-    for (pattern, name) in
-        [("*.conf", "a.conf.bak"), ("conf*", "a.conf"), ("?.txt", ".txt"), ("??", "å"), ("a*b", "ab.c")]
-    {
+    for (pattern, name) in [
+        ("*.conf", "a.conf.bak"),
+        ("conf*", "a.conf"),
+        ("?.txt", ".txt"),
+        ("??", "å"),
+        ("a*b", "ab.c"),
+    ] {
         assert!(!matches(pattern, name), "{pattern} {name}");
     }
     // Not valid UTF-8, and cut off in the middle of a character.

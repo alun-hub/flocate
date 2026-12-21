@@ -196,8 +196,10 @@ pub fn match_term_with_mode(
 
     if term.is_glob {
         // The order is decided by where the file is, as for a filter: all names match equally well.
-        return glob_match(&term.lower, candidate, None)
-            .then_some(MatchScore { score: 5_000, kind: MatchKind::Exact });
+        return glob_match(&term.lower, candidate, None).then_some(MatchScore {
+            score: 5_000,
+            kind: MatchKind::Exact,
+        });
     }
 
     if !passes_prefilter_mode(term, candidate, mode) {
@@ -386,7 +388,9 @@ fn next_char(name: &[u8], at: usize) -> usize {
         0xf0..=0xf4 => 4,
         _ => 1,
     };
-    let is_whole = name.get(at + 1..at + len).is_some_and(|rest| rest.iter().all(|b| b & 0xc0 == 0x80));
+    let is_whole = name
+        .get(at + 1..at + len)
+        .is_some_and(|rest| rest.iter().all(|b| b & 0xc0 == 0x80));
     if is_whole { at + len } else { at + 1 }
 }
 
@@ -425,7 +429,10 @@ fn find_best_substring_pos(candidate: &[u8], lower_needle: &[u8]) -> Option<usiz
                 rank += 600;
             }
             let end = i + lower_needle.len();
-            if end == candidate.len() || is_separator(candidate[end]) || is_camel_boundary(candidate, end) {
+            if end == candidate.len()
+                || is_separator(candidate[end])
+                || is_camel_boundary(candidate, end)
+            {
                 rank += 300;
             }
             if best.is_none_or(|(_, br)| rank > br) {
@@ -596,17 +603,25 @@ fn score_subsequence_from(term: &QueryTerm, candidate: &[u8], start: usize) -> O
     // Abbreviations (`mgmt` -> `management`) and a left-out letter in one word (`confg` -> `myconfig`) are
     // likely meant, but not letters from the end of one word and the start of the next.
     let max_skipped_mid_word = if several_words { 0 } else { 1 };
-    if enters_mid_word && skipped_non_sep > 0 || starts_mid_word && skipped_non_sep > max_skipped_mid_word {
+    if enters_mid_word && skipped_non_sep > 0
+        || starts_mid_word && skipped_non_sep > max_skipped_mid_word
+    {
         // 300 to 900, which is less than any misspelled word gets.
         let score = 300 + (score.clamp(2_400, 4_800) - 2_400) / 4;
-        return Some(MatchScore { score, kind: MatchKind::Scattered });
+        return Some(MatchScore {
+            score,
+            kind: MatchKind::Scattered,
+        });
     }
     // With several letters left out, the lead over misspelled words (at most 3400) must be less than what noisy
     // directories cost. Otherwise copies hide the user's own files.
     if skipped_non_sep > 1 && !is_acronym {
         score -= 1_200;
     }
-    Some(MatchScore { score: score.max(2_700), kind: MatchKind::Subsequence })
+    Some(MatchScore {
+        score: score.max(2_700),
+        kind: MatchKind::Subsequence,
+    })
 }
 
 fn subsequence_positions(candidate: &[u8], lower_needle: &[u8]) -> Option<Vec<usize>> {
@@ -656,7 +671,11 @@ fn split_subwords(candidate: &[u8], out: &mut [(usize, usize); 32]) -> usize {
 /// Whether the only difference is that two letters next to each other have changed places, which is one of the
 /// most common typing errors and seldom a coincidence.
 fn is_swapped(lower_needle: &[u8], word: &[u8]) -> bool {
-    let Some(i) = lower_needle.iter().zip(word).position(|(&a, b)| a != b.to_ascii_lowercase()) else {
+    let Some(i) = lower_needle
+        .iter()
+        .zip(word)
+        .position(|(&a, b)| a != b.to_ascii_lowercase())
+    else {
         return false;
     };
     lower_needle.len() == word.len()
@@ -850,11 +869,7 @@ pub fn osa_distance_word(a: &[u8], b: &[u8], max_dist: usize) -> Option<usize> {
             let mut val = del.min(ins).min(sub);
 
             // Adjacent transposition (e.g. `ni` <-> `in` in `ngnix` vs `nginx`)
-            if i > 1
-                && j > 1
-                && ai == b[j - 2].to_ascii_lowercase()
-                && a[i - 2] == bj
-            {
+            if i > 1 && j > 1 && ai == b[j - 2].to_ascii_lowercase() && a[i - 2] == bj {
                 val = val.min(prev2[j - 2].saturating_add(1));
             }
 

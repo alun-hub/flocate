@@ -19,7 +19,10 @@ use super::{
 
 pub(super) fn draw_ui(frame: &mut Frame, state: &mut TuiState, set: &IndexSet) {
     if let Some(pane) = &mut state.usage {
-        let notice = state.status_notice.as_deref().or(state.updating_index.then_some(UPDATING_INDEX));
+        let notice = state
+            .status_notice
+            .as_deref()
+            .or(state.updating_index.then_some(UPDATING_INDEX));
         pane.draw(frame, notice);
         return;
     }
@@ -166,17 +169,35 @@ fn draw_landing(frame: &mut Frame, state: &TuiState, set: &IndexSet) {
 
     // 4. Google-like pill buttons row
     let pills = Line::from(vec![
-        Span::styled(" Tab ", Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " Tab ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled(
             format!(" Type: {}   ", TYPE_PILLS[state.active_pill].0),
             Style::default().fg(Color::Gray),
         ),
-        Span::styled(" F3 ", Style::default().fg(Color::Black).bg(Color::LightYellow).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " F3 ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::LightYellow)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled(
             format!(" Mode: {}   ", state.match_mode.label()),
             Style::default().fg(Color::Gray),
         ),
-        Span::styled(" Ctrl+G ", Style::default().fg(Color::Black).bg(Color::LightGreen).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " Ctrl+G ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::LightGreen)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled(" Grep in files", Style::default().fg(Color::Gray)),
     ]);
     frame.render_widget(Paragraph::new(pills).alignment(Alignment::Center), rows[6]);
@@ -205,7 +226,8 @@ fn draw_landing(frame: &mut Frame, state: &TuiState, set: &IndexSet) {
         set.updated_label()
     );
     if indexed_str.chars().count() > area.width as usize {
-        indexed_str = format!("Enter to search  •  {scope}  •  Alt+D for disk usage  •  Esc to quit");
+        indexed_str =
+            format!("Enter to search  •  {scope}  •  Alt+D for disk usage  •  Esc to quit");
     }
     if state.updating_index {
         indexed_str = UPDATING_INDEX.into();
@@ -253,74 +275,23 @@ fn big_logo_lines() -> Vec<Line<'static>> {
     // 5-line clean block wordmark for `flocate` in the logo colors.
     let colors = logo_colors();
     let letters: &[(&[&str; 5], Color)] = &[
+        (&[" ▄▀▀ ", " █▄  ", " █   ", " █   ", " ▀   "], colors[0]),
+        (&[" █  ", " █  ", " █  ", " █  ", " ▀▄ "], colors[1]),
         (
-            &[
-                " ▄▀▀ ",
-                " █▄  ",
-                " █   ",
-                " █   ",
-                " ▀   ",
-            ],
-            colors[0],
-        ),
-        (
-            &[
-                " █  ",
-                " █  ",
-                " █  ",
-                " █  ",
-                " ▀▄ ",
-            ],
-            colors[1],
-        ),
-        (
-            &[
-                "      ",
-                " ▄▀▀▄ ",
-                " █  █ ",
-                " █  █ ",
-                "  ▀▀  ",
-            ],
+            &["      ", " ▄▀▀▄ ", " █  █ ", " █  █ ", "  ▀▀  "],
             colors[2],
         ),
         (
-            &[
-                "      ",
-                " ▄▀▀▀ ",
-                " █    ",
-                " █    ",
-                "  ▀▀▀ ",
-            ],
+            &["      ", " ▄▀▀▀ ", " █    ", " █    ", "  ▀▀▀ "],
             colors[3],
         ),
         (
-            &[
-                "      ",
-                " ▄▀▀▄ ",
-                "  ▄▄█ ",
-                " █  █ ",
-                "  ▀▀▀ ",
-            ],
+            &["      ", " ▄▀▀▄ ", "  ▄▄█ ", " █  █ ", "  ▀▀▀ "],
             colors[4],
         ),
+        (&["  █  ", " ▀█▀ ", "  █  ", "  █  ", "  ▀▄ "], colors[5]),
         (
-            &[
-                "  █  ",
-                " ▀█▀ ",
-                "  █  ",
-                "  █  ",
-                "  ▀▄ ",
-            ],
-            colors[5],
-        ),
-        (
-            &[
-                "      ",
-                " ▄▀▀▄ ",
-                " █▀▀▀ ",
-                " █    ",
-                "  ▀▀▀ ",
-            ],
+            &["      ", " ▄▀▀▄ ", " █▀▀▀ ", " █    ", "  ▀▀▀ "],
             colors[6],
         ),
     ];
@@ -342,7 +313,9 @@ fn big_logo_lines() -> Vec<Line<'static>> {
 }
 
 fn compact_logo_line() -> Line<'static> {
-    let chars = ["f", "l", "o", "c", "a", "t", "e"].into_iter().zip(logo_colors());
+    let chars = ["f", "l", "o", "c", "a", "t", "e"]
+        .into_iter()
+        .zip(logo_colors());
     Line::from(
         chars
             .map(|(ch, c)| Span::styled(ch, Style::default().fg(c).add_modifier(Modifier::BOLD)))
@@ -351,18 +324,28 @@ fn compact_logo_line() -> Line<'static> {
 }
 
 fn draw_search_bar(frame: &mut Frame, area: Rect, state: &TuiState, total_indexed: u64) {
-    let is_grep = state.active_query.content_query.is_some()
-        || find_content_slash(&state.input).is_some();
+    let is_grep =
+        state.active_query.content_query.is_some() || find_content_slash(&state.input).is_some();
 
     let status = if state.searching {
         if is_grep {
-            format!(" grepping files… ({} indexed) ", format_with_commas(total_indexed))
+            format!(
+                " grepping files… ({} indexed) ",
+                format_with_commas(total_indexed)
+            )
         } else {
-            format!(" searching… ({} indexed) ", format_with_commas(total_indexed))
+            format!(
+                " searching… ({} indexed) ",
+                format_with_commas(total_indexed)
+            )
         }
     } else if let Some(scanned) = state.files_scanned {
         // Reading stops at the limit, so then there can be more matches.
-        let first = if state.total_matches >= TUI_MAX_VERIFIED { "first " } else { "" };
+        let first = if state.total_matches >= TUI_MAX_VERIFIED {
+            "first "
+        } else {
+            ""
+        };
         format!(
             " {first}{} matches ({:.1} ms | {} files read) ",
             state.total_matches, state.elapsed_ms, scanned
@@ -472,9 +455,15 @@ fn draw_mode_pills(frame: &mut Frame, area: Rect, state: &TuiState) {
     spans.push(Span::styled("  Sort: ", Style::default().fg(MUTED_UI_FG)));
     let sort_style = match state.sort {
         SortOrder::Best => Style::default().fg(Color::Gray),
-        _ => Style::default().fg(Color::Black).bg(Color::LightCyan).add_modifier(Modifier::BOLD),
+        _ => Style::default()
+            .fg(Color::Black)
+            .bg(Color::LightCyan)
+            .add_modifier(Modifier::BOLD),
     };
-    spans.push(Span::styled(format!(" {} ", state.sort.label()), sort_style));
+    spans.push(Span::styled(
+        format!(" {} ", state.sort.label()),
+        sort_style,
+    ));
     spans.push(Span::styled(
         " (Alt+O: sort  F3: mode  Ctrl+G: grep)",
         Style::default().fg(MUTED_UI_FG),
@@ -497,8 +486,11 @@ pub(super) fn shorten_dir(dir: String, max: usize) -> String {
         return dir;
     }
     // Where each directory name starts, except the first one.
-    let starts: Vec<usize> =
-        dir.match_indices('/').map(|(i, _)| i + 1).filter(|&i| i > 1 && i < dir.len()).collect();
+    let starts: Vec<usize> = dir
+        .match_indices('/')
+        .map(|(i, _)| i + 1)
+        .filter(|&i| i > 1 && i < dir.len())
+        .collect();
     let first = &dir[..starts.first().copied().unwrap_or(0)];
     for head in [first, ""] {
         for &start in &starts {
@@ -540,11 +532,7 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, set: &Index
                 .unwrap_or(0);
             let tf = TypeFlags(entry.type_flags);
 
-            let row_bg = if is_selected {
-                Some(SELECTED_BG)
-            } else {
-                None
-            };
+            let row_bg = if is_selected { Some(SELECTED_BG) } else { None };
 
             let (badge, badge_color) = tui_badge_style(tf, is_selected);
             let mut spans = Vec::new();
@@ -558,7 +546,11 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, set: &Index
             spans.push(Span::styled(format!("[{badge}] "), badge_st));
 
             if let Some(detail) = state.active_query.detail() {
-                let text = format!("{:>w$}  ", detail.format(disp.hit.value), w = detail.width());
+                let text = format!(
+                    "{:>w$}  ",
+                    detail.format(disp.hit.value),
+                    w = detail.width()
+                );
                 let mut style = Style::default().fg(Color::LightCyan);
                 if let Some(bg) = row_bg {
                     style = style.bg(bg);
@@ -646,7 +638,13 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, set: &Index
                 let pattern = state.active_query.content_query.as_deref().unwrap_or("");
                 let marks = content_marks(&cm.line_text, pattern);
                 let found_style = snip_style.fg(Color::LightYellow);
-                build_highlighted_spans(cm.line_text.as_bytes(), &marks, snip_style, found_style, &mut spans);
+                build_highlighted_spans(
+                    cm.line_text.as_bytes(),
+                    &marks,
+                    snip_style,
+                    found_style,
+                    &mut spans,
+                );
             }
 
             let mut item = ListItem::new(Line::from(spans));
@@ -687,7 +685,9 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState, set: &Index
 }
 
 pub(super) fn draw_preview(frame: &mut Frame, area: Rect, state: &mut TuiState) {
-    let mut block = Block::default().borders(Borders::ALL).title(preview_title(state));
+    let mut block = Block::default()
+        .borders(Borders::ALL)
+        .title(preview_title(state));
     if state.preview_focused {
         block = block.border_style(Style::default().fg(Color::LightGreen));
     }
@@ -708,7 +708,10 @@ pub(super) fn draw_preview(frame: &mut Frame, area: Rect, state: &mut TuiState) 
             rows.push(Line::styled(part, Style::default().fg(Color::LightCyan)));
         }
     }
-    rows.push(Line::styled("─".repeat(width), Style::default().fg(MUTED_UI_FG)));
+    rows.push(Line::styled(
+        "─".repeat(width),
+        Style::default().fg(MUTED_UI_FG),
+    ));
 
     let height = (inner.height as usize).saturating_sub(rows.len());
     place_preview(state, width, height);
@@ -724,7 +727,11 @@ pub(super) fn draw_preview(frame: &mut Frame, area: Rect, state: &mut TuiState) 
                 .fg(Color::LightYellow)
                 .bg(SELECTED_BG)
                 .add_modifier(Modifier::BOLD)
-        } else if state.text.as_ref().is_some_and(|t| t.matches.binary_search(&idx).is_ok()) {
+        } else if state
+            .text
+            .as_ref()
+            .is_some_and(|t| t.matches.binary_search(&idx).is_ok())
+        {
             Style::default().fg(Color::LightYellow)
         } else {
             Style::default()
@@ -823,7 +830,11 @@ pub(super) fn wrap_chars(text: &str, width: usize) -> Vec<String> {
     let mut parts = vec![String::new()];
     let mut used = 0;
     for c in text.chars() {
-        let w = if c.is_ascii() { 1 } else { Span::raw(c.to_string()).width() };
+        let w = if c.is_ascii() {
+            1
+        } else {
+            Span::raw(c.to_string()).width()
+        };
         if used + w > width && used > 0 {
             parts.push(String::new());
             used = 0;
@@ -847,12 +858,14 @@ fn draw_footer(frame: &mut Frame, area: Rect, state: &TuiState) {
         return;
     }
     if let Some(problem) = &state.active_query.problem {
-        let p = Paragraph::new(format!(" {problem}")).style(Style::default().fg(Color::LightYellow));
+        let p =
+            Paragraph::new(format!(" {problem}")).style(Style::default().fg(Color::LightYellow));
         frame.render_widget(p, area);
         return;
     }
     if state.updating_index {
-        let p = Paragraph::new(format!(" {UPDATING_INDEX}")).style(Style::default().fg(Color::LightYellow));
+        let p = Paragraph::new(format!(" {UPDATING_INDEX}"))
+            .style(Style::default().fg(Color::LightYellow));
         frame.render_widget(p, area);
         return;
     }
@@ -880,7 +893,6 @@ fn draw_footer(frame: &mut Frame, area: Rect, state: &TuiState) {
     let p = Paragraph::new(text).style(Style::default().fg(MUTED_UI_FG));
     frame.render_widget(p, area);
 }
-
 
 fn build_highlighted_spans(
     name: &[u8],
@@ -937,4 +949,3 @@ fn tui_badge_style(tf: TypeFlags, is_selected: bool) -> (&'static str, Color) {
     };
     (badge, color)
 }
-

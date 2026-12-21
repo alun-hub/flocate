@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use crate::classify::TypeFlags;
 use crate::index::format::{EntryRecord, IndexFile, NO_PARENT};
 use crate::search::filter::SortOrder;
-use crate::search::matcher::{glob_match, MatchKind, match_term_with_mode, passes_prefilter_mode};
+use crate::search::matcher::{MatchKind, glob_match, match_term_with_mode, passes_prefilter_mode};
 use crate::search::query::{Query, is_glob};
 
 /// Ranked search hit referencing an entry inside an `IndexFile`.
@@ -193,7 +193,13 @@ pub(crate) fn match_index(
                     let parent = dirs[d].parent_id;
                     let inherited = if parent != NO_PARENT && (parent as usize) < d {
                         let ps = scores[parent as usize];
-                        if ps > 20 { ps - 20 } else if ps > 0 { 1 } else { 0 }
+                        if ps > 20 {
+                            ps - 20
+                        } else if ps > 0 {
+                            1
+                        } else {
+                            0
+                        }
                     } else {
                         0
                     };
@@ -233,9 +239,7 @@ pub(crate) fn match_index(
             let mut local_prefilter = 0usize;
 
             for (offset, entry) in chunk.iter().enumerate() {
-                if !type_filter.is_empty()
-                    && !TypeFlags(entry.type_flags).intersects(type_filter)
-                {
+                if !type_filter.is_empty() && !TypeFlags(entry.type_flags).intersects(type_filter) {
                     continue;
                 }
 
@@ -389,7 +393,8 @@ pub(crate) fn match_index(
 fn central_dir_bonus(dir: &[u8]) -> i32 {
     match dir {
         b"/etc" => 1_500, // `host` -> `/etc/hosts` beats `host.c` elsewhere, but not a file named `host`
-        b"/usr/bin" | b"/usr/sbin" | b"/bin" | b"/sbin" | b"/usr/local/bin" | b"/usr/local/sbin" => 500,
+        b"/usr/bin" | b"/usr/sbin" | b"/bin" | b"/sbin" | b"/usr/local/bin"
+        | b"/usr/local/sbin" => 500,
         _ => match dir.strip_prefix(b"/etc/") {
             Some(b"alternatives") => 0, // only links to commands
             Some(rest) if !rest.contains(&b'/') => 500,
@@ -493,7 +498,9 @@ fn is_excluded(excludes: &[Vec<u8>], dir_path: &[u8], name: &[u8]) -> bool {
     for ex in excludes {
         if is_glob(ex) {
             // `!*.bak` or `!node*`: the name itself, or that of a directory above it.
-            let mut names = dir_path.split(|&b| b == b'/').filter(|part| !part.is_empty());
+            let mut names = dir_path
+                .split(|&b| b == b'/')
+                .filter(|part| !part.is_empty());
             if glob_match(ex, name, None) || names.any(|part| glob_match(ex, part, None)) {
                 return true;
             }

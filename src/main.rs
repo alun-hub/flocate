@@ -203,52 +203,52 @@ fn main() -> ExitCode {
     // For all other operations, drop privileges immediately before touching any files.
     let reading = !cli.update;
     // Only programs that keep running need to notice a newer system index.
-    let watch = !cli.stats && (cli.web
+    let watch = !cli.stats
+        && (cli.web
             || cli.web_if_enabled
             || cli.krunner
             || cli.interactive
             || (cli.query.is_empty() && cli.du.is_none()));
     let mut system_watcher = None;
     let mut system_index_error: Option<IndexError> = None;
-    let system_index: Option<Arc<IndexFile>> =
-        if cli.system && reading {
-            if cli.db.is_some() {
-                let _ = drop_privileges_permanently();
-                eprintln!("flocate: --system cannot be combined with --db.");
+    let system_index: Option<Arc<IndexFile>> = if cli.system && reading {
+        if cli.db.is_some() {
+            let _ = drop_privileges_permanently();
+            eprintln!("flocate: --system cannot be combined with --db.");
+            return ExitCode::from(2);
+        }
+        let (opened, watcher) = open_system_index_and_drop(watch);
+        system_watcher = watcher;
+        match opened {
+            Ok(idx) => Some(Arc::new(idx)),
+            Err(e) => {
+                eprintln!("flocate: {e}");
                 return ExitCode::from(2);
             }
-            let (opened, watcher) = open_system_index_and_drop(watch);
-            system_watcher = watcher;
-            match opened {
-                Ok(idx) => Some(Arc::new(idx)),
-                Err(e) => {
-                    eprintln!("flocate: {e}");
-                    return ExitCode::from(2);
-                }
+        }
+    } else if reading && !cli.user && cli.db.is_none() && !is_running_as_root() {
+        // Searched in addition to the user's own index. It is optional, so a missing or
+        // private system index is not an error as long as the user has an index.
+        let (opened, watcher) = open_system_index_and_drop(watch);
+        system_watcher = watcher;
+        match opened {
+            Ok(idx) => Some(Arc::new(idx)),
+            Err(e) => {
+                system_index_error = Some(e);
+                None
             }
-        } else if reading && !cli.user && cli.db.is_none() && !is_running_as_root() {
-            // Searched in addition to the user's own index. It is optional, so a missing or
-            // private system index is not an error as long as the user has an index.
-            let (opened, watcher) = open_system_index_and_drop(watch);
-            system_watcher = watcher;
-            match opened {
-                Ok(idx) => Some(Arc::new(idx)),
-                Err(e) => {
-                    system_index_error = Some(e);
-                    None
-                }
-            }
-        } else {
-            if let Err(msg) = drop_privileges_permanently() {
-                eprintln!("flocate: {msg}");
-                return ExitCode::from(2);
-            }
-            if cli.system && cli.update && !is_running_as_root() {
-                eprintln!("flocate: --update with --system requires root privileges.");
-                return ExitCode::from(2);
-            }
-            None
-        };
+        }
+    } else {
+        if let Err(msg) = drop_privileges_permanently() {
+            eprintln!("flocate: {msg}");
+            return ExitCode::from(2);
+        }
+        if cli.system && cli.update && !is_running_as_root() {
+            eprintln!("flocate: --update with --system requires root privileges.");
+            return ExitCode::from(2);
+        }
+        None
+    };
 
     // `--root` requires `--db` so the default index is never overwritten by mistake.
     if !cli.roots.is_empty() && cli.db.is_none() {
@@ -281,7 +281,9 @@ fn main() -> ExitCode {
 
     if cli.web || cli.web_if_enabled {
         if cli.web_if_enabled && !cli.web && !cfg.web.enabled {
-            eprintln!("flocate: Web UI is disabled in config.toml ([web] enabled = false). Exiting.");
+            eprintln!(
+                "flocate: Web UI is disabled in config.toml ([web] enabled = false). Exiting."
+            );
             return ExitCode::SUCCESS;
         }
         let web_opts = WebServerOptions {
@@ -323,7 +325,8 @@ fn main() -> ExitCode {
         None => MatchMode::Typo,
     };
 
-    let mut query = match Query::from_cli(&cli.query, &cli.types, &cli.excludes, cli.dir.as_deref()) {
+    let mut query = match Query::from_cli(&cli.query, &cli.types, &cli.excludes, cli.dir.as_deref())
+    {
         Ok(q) => q,
         Err(msg) => {
             eprintln!("flocate: {msg}");
@@ -331,8 +334,15 @@ fn main() -> ExitCode {
         }
     };
     query.match_mode = match_mode;
-    let filters = cli.changed.as_deref().map_or(Ok(()), |v| query.filter.add_changed(v));
-    if let Err(msg) = filters.and_then(|()| cli.size.as_deref().map_or(Ok(()), |v| query.filter.add_size(v))) {
+    let filters = cli
+        .changed
+        .as_deref()
+        .map_or(Ok(()), |v| query.filter.add_changed(v));
+    if let Err(msg) = filters.and_then(|()| {
+        cli.size
+            .as_deref()
+            .map_or(Ok(()), |v| query.filter.add_size(v))
+    }) {
         eprintln!("flocate: {msg}");
         return ExitCode::from(2);
     }
@@ -407,7 +417,9 @@ fn open_index_set(
             match prompt_initial_index_on_tty(cfg) {
                 Ok(true) => {}
                 Ok(false) => {
-                    eprintln!("flocate: skipped initial indexing. Run `flocate --update` when ready.");
+                    eprintln!(
+                        "flocate: skipped initial indexing. Run `flocate --update` when ready."
+                    );
                     return Err(ExitCode::from(1));
                 }
                 Err(()) => {
@@ -519,14 +531,16 @@ fn run_interactive(
 }
 
 fn prompt_initial_index_on_tty(cfg: &RuntimeConfig) -> Result<bool, ()> {
-    let mut tty_out = OpenOptions::new().write(true).open("/dev/tty").map_err(|_| ())?;
-    let tty_in = OpenOptions::new().read(true).open("/dev/tty").map_err(|_| ())?;
+    let mut tty_out = OpenOptions::new()
+        .write(true)
+        .open("/dev/tty")
+        .map_err(|_| ())?;
+    let tty_in = OpenOptions::new()
+        .read(true)
+        .open("/dev/tty")
+        .map_err(|_| ())?;
 
-    let roots_display: Vec<String> = cfg
-        .roots
-        .iter()
-        .map(|r| r.display().to_string())
-        .collect();
+    let roots_display: Vec<String> = cfg.roots.iter().map(|r| r.display().to_string()).collect();
     let _ = writeln!(
         tty_out,
         "flocate: No index found at {}.",
@@ -564,9 +578,7 @@ fn run_update(cfg: &RuntimeConfig, force_full: bool) -> ExitCode {
                 UpdateReason::CorruptOrIncompatible => {
                     "full (previous index incompatible)".to_string()
                 }
-                UpdateReason::RulesChanged => {
-                    "full (rules/roots changed)".to_string()
-                }
+                UpdateReason::RulesChanged => "full (rules/roots changed)".to_string(),
             };
             eprintln!(
                 "Indexed {} entries in {} directories [{}] ({}) in {} ms -> {}",
@@ -598,7 +610,11 @@ fn run_stats(
     let own = (!cli.system).then(|| IndexFile::open(&cfg.db_path));
     match &own {
         Some(Ok(index)) => {
-            let title = if cfg.is_root { "System index" } else { "Personal index" };
+            let title = if cfg.is_root {
+                "System index"
+            } else {
+                "Personal index"
+            };
             print_index_stats(title, &cfg.db_path, index, None);
             if let Some(cp) = &cfg.config_path {
                 println!("Config:      {}", cp.display());
@@ -617,7 +633,11 @@ fn run_stats(
         }
         // Totals that included hidden files would reveal how many there are.
         let visible = (!is_running_as_root()).then(|| visible_dirs(index));
-        let title = if visible.is_some() { "System index (what you may see)" } else { "System index" };
+        let title = if visible.is_some() {
+            "System index (what you may see)"
+        } else {
+            "System index"
+        };
         print_index_stats(title, Path::new(SYSTEM_DB_PATH), index, visible.as_deref());
     } else if let Some(e) = system_index_error.filter(|e| {
         let private = matches!(e, IndexError::Io(e) if e.kind() == io::ErrorKind::PermissionDenied);
@@ -644,30 +664,48 @@ fn print_index_stats(title: &str, path: &Path, index: &IndexFile, visible: Optio
     ];
     let mut per_type = [0u64; 8];
     let mut entries = 0u64;
-    for e in index.entries().iter().filter(|e| is_visible(e.dir_id as usize)) {
+    for e in index
+        .entries()
+        .iter()
+        .filter(|e| is_visible(e.dir_id as usize))
+    {
         entries += 1;
         for (count, (_, flag)) in per_type.iter_mut().zip(types) {
             *count += u64::from(TypeFlags(e.type_flags).contains(flag));
         }
     }
-    let dirs: Vec<_> =
-        index.dirs().iter().enumerate().filter(|(d, _)| is_visible(*d)).map(|(_, dir)| dir).collect();
-    let uncertain = dirs.iter().filter(|d| (d.flags & DIR_FLAG_UNCERTAIN) != 0).count();
+    let dirs: Vec<_> = index
+        .dirs()
+        .iter()
+        .enumerate()
+        .filter(|(d, _)| is_visible(*d))
+        .map(|(_, dir)| dir)
+        .collect();
+    let uncertain = dirs
+        .iter()
+        .filter(|d| (d.flags & DIR_FLAG_UNCERTAIN) != 0)
+        .count();
     let roots: Vec<String> = index
         .roots()
         .into_iter()
         .filter(|root| visible.is_none() || is_dir_chain_accessible_path(root))
         .map(sanitize_for_terminal)
         .collect();
-    let per_type: Vec<String> =
-        per_type.iter().zip(types).map(|(count, (name, _))| format!("{name}={count}")).collect();
+    let per_type: Vec<String> = per_type
+        .iter()
+        .zip(types)
+        .map(|(count, (name, _))| format!("{name}={count}"))
+        .collect();
 
     let h = index.header();
     println!("{title}");
     println!("Index file:  {}", path.display());
     println!("Size:        {}", format_bytes(h.file_len));
     println!("Created:     {}", format_timestamp_local(h.created_at));
-    println!("Format:      v{} (rules_hash={:#018x})", h.version, h.rules_hash);
+    println!(
+        "Format:      v{} (rules_hash={:#018x})",
+        h.version, h.rules_hash
+    );
     println!("Roots:       {}", roots.join(", "));
     println!("Directories: {} (uncertain={uncertain})", dirs.len());
     println!("Entries:     {entries}");
@@ -675,7 +713,11 @@ fn print_index_stats(title: &str, path: &Path, index: &IndexFile, visible: Optio
 }
 
 fn usage_measure(cli: &Cli) -> Measure {
-    if cli.apparent_size { Measure::Size } else { Measure::Disk }
+    if cli.apparent_size {
+        Measure::Size
+    } else {
+        Measure::Disk
+    }
 }
 
 /// The directory to show, as it is written in the index, or `None` for the overview of file systems.
@@ -700,7 +742,9 @@ fn run_usage(dir: Option<&Path>, cli: &Cli, set: &IndexSet) -> ExitCode {
     let pretty = stdout_is_tty() && !cli.plain;
     let limit = cli.limit.unwrap_or(if pretty { 25 } else { usize::MAX });
     let view = match usage_start(dir, set) {
-        Ok(path) => set.usage().view(set, path.as_deref(), false, measure, limit),
+        Ok(path) => set
+            .usage()
+            .view(set, path.as_deref(), false, measure, limit),
         Err(msg) => {
             eprintln!("flocate: {msg}");
             return ExitCode::from(2);
@@ -729,7 +773,11 @@ fn run_search(query: &Query, cli: &Cli, set: &IndexSet) -> ExitCode {
     });
 
     // Count what would have been written, so that hidden and removed files are left out in the same way.
-    let mut out: Box<dyn Write> = if cli.count { Box::new(io::sink()) } else { Box::new(io::stdout().lock()) };
+    let mut out: Box<dyn Write> = if cli.count {
+        Box::new(io::sink())
+    } else {
+        Box::new(io::stdout().lock())
+    };
     let opts = OutputOptions {
         is_tty: is_tty && !cli.count,
         plain: cli.plain,

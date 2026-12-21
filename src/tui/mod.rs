@@ -4,8 +4,8 @@ mod state;
 mod usage;
 
 use render::{ROW_MARKER, draw_ui, text_width};
-use state::{KeyOutcome, SearchJob, SearchReply, handle_key};
 pub use state::{DisplayHit, TuiOptions, TuiState};
+use state::{KeyOutcome, SearchJob, SearchReply, handle_key};
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
@@ -187,7 +187,8 @@ pub fn run_tui(
             }
 
             let Some((raw_hits, total_matches)) =
-                job.set.search(&job.query, &ctx, Some(&job.cancel), Some(TUI_TOP_K))
+                job.set
+                    .search(&job.query, &ctx, Some(&job.cancel), Some(TUI_TOP_K))
             else {
                 continue;
             };
@@ -226,7 +227,11 @@ pub fn run_tui(
     let mut latest_set = Arc::clone(&set);
     let mut index_update: Option<mpsc::Receiver<IndexUpdate>> = None;
     let own_path = opts.update_cfg.as_ref().map(|cfg| cfg.db_path.clone());
-    let own_version = || std::fs::metadata(own_path.as_ref()?).ok().map(|m| fingerprint(&m));
+    let own_version = || {
+        std::fs::metadata(own_path.as_ref()?)
+            .ok()
+            .map(|m| fingerprint(&m))
+    };
     let mut own_seen = own_version();
     let mut last_look = Instant::now();
 
@@ -319,7 +324,11 @@ pub fn run_tui(
                     KeyOutcome::ShowUsage => {
                         // The folder of the selected result, else where indexing started.
                         let folder = selected_path(&state, &set).and_then(|(path, is_dir)| {
-                            if is_dir { Some(path) } else { parent_path(&path).map(<[u8]>::to_vec) }
+                            if is_dir {
+                                Some(path)
+                            } else {
+                                parent_path(&path).map(<[u8]>::to_vec)
+                            }
                         });
                         let open = |path: Option<&[u8]>| {
                             UsagePane::open(Arc::clone(&latest_set), path, Measure::default())
@@ -331,11 +340,16 @@ pub fn run_tui(
                     KeyOutcome::CloseUsage => state.usage = None,
                     KeyOutcome::OpenEditor if state.usage.is_some() => {
                         state.status_notice = match selected_path(&state, &set) {
-                            Some((_, true)) => Some("Cannot open a directory in the editor.".into()),
+                            Some((_, true)) => {
+                                Some("Cannot open a directory in the editor.".into())
+                            }
                             Some((path, false)) => {
                                 tty.suspend();
-                                let result =
-                                    open_in_cli_editor(&opts.editor, Path::new(OsStr::from_bytes(&path)), None);
+                                let result = open_in_cli_editor(
+                                    &opts.editor,
+                                    Path::new(OsStr::from_bytes(&path)),
+                                    None,
+                                );
                                 tty.resume()?;
                                 state.preview_key = None; // the search may show the same file
                                 result.err()
@@ -347,7 +361,8 @@ pub fn run_tui(
                         if !state.is_landing_mode() {
                             if let Some(selected) = state.selected_hit().cloned() {
                                 let mut path_buf = Vec::with_capacity(256);
-                                if let Some((_, entry)) = set.resolve(&selected.hit, &mut path_buf) {
+                                if let Some((_, entry)) = set.resolve(&selected.hit, &mut path_buf)
+                                {
                                     if TypeFlags(entry.type_flags).contains(TypeFlags::DIR) {
                                         state.status_notice =
                                             Some("Cannot open a directory in the editor.".into());
@@ -374,7 +389,8 @@ pub fn run_tui(
                                         state.scroll_preview(top as isize);
                                         let matches =
                                             state.text.as_ref().map_or(0, |t| t.matches.len());
-                                        state.current_match = current.min(matches.saturating_sub(1));
+                                        state.current_match =
+                                            current.min(matches.saturating_sub(1));
                                     }
                                 }
                             }
@@ -389,7 +405,12 @@ pub fn run_tui(
                     KeyOutcome::Confirm => {
                         if state.is_landing_mode() {
                             if state.submit_from_landing() {
-                                dispatch_search(&mut state, &latest_set, &job_tx, &mut active_cancel);
+                                dispatch_search(
+                                    &mut state,
+                                    &latest_set,
+                                    &job_tx,
+                                    &mut active_cancel,
+                                );
                             }
                             continue;
                         }
@@ -432,20 +453,22 @@ pub fn run_tui(
                     }
                     KeyOutcome::OpenFolder => {
                         if let Some((path, is_dir)) = selected_path(&state, &set) {
-                            state.status_notice =
-                                Some(match open_folder(Path::new(OsStr::from_bytes(&path)), is_dir) {
+                            state.status_notice = Some(
+                                match open_folder(Path::new(OsStr::from_bytes(&path)), is_dir) {
                                     Ok(folder) => format!(
                                         "Opening {}",
                                         sanitize_for_terminal(folder.as_os_str().as_bytes())
                                     ),
                                     Err(e) => e,
-                                });
+                                },
+                            );
                         }
                     }
                     KeyOutcome::UpdateIndex => match &opts.update_cfg {
                         None => {
                             state.status_notice = Some(
-                                "Only root can update the system index: sudo flocate --update".into(),
+                                "Only root can update the system index: sudo flocate --update"
+                                    .into(),
                             );
                         }
                         Some(_) if state.updating_index => {}
@@ -505,7 +528,9 @@ fn copy_path<W: io::Write>(path: &[u8], tty: &mut W) -> String {
     match clipboard::copy(path, tty) {
         Ok(Copied::Clipboard) => format!("Copied {shown}"),
         Ok(Copied::Terminal) => {
-            format!("Copied through the terminal (if it does not paste, install wl-clipboard or xclip): {shown}")
+            format!(
+                "Copied through the terminal (if it does not paste, install wl-clipboard or xclip): {shown}"
+            )
         }
         Err(e) => format!("The path could not be copied: {e}"),
     }
@@ -533,7 +558,6 @@ fn dispatch_search(
     });
 }
 
-
 /// Write a chosen path to `stdout` (raw bytes + `\n` or `\0` for `-0`).
 pub fn write_selected_path(path: &[u8], print0: bool) -> io::Result<()> {
     use std::io::Write;
@@ -547,7 +571,6 @@ pub fn write_selected_path(path: &[u8], print0: bool) -> io::Result<()> {
     }
     lock.flush()
 }
-
 
 #[cfg(test)]
 mod tests;

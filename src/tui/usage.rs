@@ -29,7 +29,12 @@ impl UsagePane {
     /// `None` if the directory is not in the index.
     pub fn open(set: Arc<IndexSet>, path: Option<&[u8]>, measure: Measure) -> Option<Self> {
         let view = set.usage().view(&set, path, false, measure, MAX_ROWS)?;
-        let mut pane = Self { view, list: ListState::default(), page: 1, updated: set.updated_label() };
+        let mut pane = Self {
+            view,
+            list: ListState::default(),
+            page: 1,
+            updated: set.updated_label(),
+        };
         pane.select(0);
         Some(pane)
     }
@@ -44,7 +49,12 @@ impl UsagePane {
     }
 
     fn move_by(&mut self, delta: isize) {
-        self.select(self.list.selected().unwrap_or(0).saturating_add_signed(delta));
+        self.select(
+            self.list
+                .selected()
+                .unwrap_or(0)
+                .saturating_add_signed(delta),
+        );
     }
 
     /// Show another view, with the row for `focus` selected. Returns false if it does not exist.
@@ -56,7 +66,10 @@ impl UsagePane {
         measure: Measure,
         focus: Option<&[u8]>,
     ) -> bool {
-        let Some(view) = set.usage().view(set, path, largest_files, measure, MAX_ROWS) else {
+        let Some(view) = set
+            .usage()
+            .view(set, path, largest_files, measure, MAX_ROWS)
+        else {
             return false;
         };
         self.replace(set, view, focus);
@@ -75,7 +88,10 @@ impl UsagePane {
     pub fn use_index(&mut self, set: &IndexSet) {
         let (largest, measure) = (self.view.largest_files, self.view.measure);
         let focus = self.selected().map(|r| r.path.clone());
-        if let Some(view) = set.usage().nearest_view(set, self.view.path.as_deref(), largest, measure) {
+        if let Some(view) =
+            set.usage()
+                .nearest_view(set, self.view.path.as_deref(), largest, measure)
+        {
             self.replace(set, view, focus.as_deref());
         }
     }
@@ -117,7 +133,9 @@ impl UsagePane {
             KeyCode::Home => self.select(0),
             KeyCode::End => self.select(usize::MAX),
             KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => {
-                let Some(row) = self.selected() else { return KeyOutcome::None };
+                let Some(row) = self.selected() else {
+                    return KeyOutcome::None;
+                };
                 if row.can_enter {
                     let path = row.path.clone();
                     if !self.show(set, Some(&path), false, measure, None) {
@@ -137,7 +155,13 @@ impl UsagePane {
             }
             KeyCode::Char('a') => {
                 let focus = self.selected().map(|r| r.path.clone());
-                self.show(set, path.as_deref(), largest, measure.other(), focus.as_deref());
+                self.show(
+                    set,
+                    path.as_deref(),
+                    largest,
+                    measure.other(),
+                    focus.as_deref(),
+                );
             }
             _ => {}
         }
@@ -145,9 +169,12 @@ impl UsagePane {
     }
 
     pub fn draw(&mut self, frame: &mut Frame, notice: Option<&str>) {
-        let [head, body, foot] =
-            Layout::vertical([Constraint::Length(4), Constraint::Min(3), Constraint::Length(1)])
-                .areas(frame.area());
+        let [head, body, foot] = Layout::vertical([
+            Constraint::Length(4),
+            Constraint::Min(3),
+            Constraint::Length(1),
+        ])
+        .areas(frame.area());
 
         let muted = Style::default().fg(MUTED_UI_FG);
         let block = Block::default()
@@ -156,7 +183,9 @@ impl UsagePane {
             .border_style(Style::default().fg(Color::Cyan))
             .title(" flocate: disk usage ")
             .title_bottom(Line::from(format!(" index updated {} ", self.updated)).right_aligned());
-        let title = Style::default().fg(Color::LightYellow).add_modifier(Modifier::BOLD);
+        let title = Style::default()
+            .fg(Color::LightYellow)
+            .add_modifier(Modifier::BOLD);
         let lines = vec![
             Line::styled(format!(" {}", self.view.title()), title),
             Line::raw(format!(" {}", self.view.total.describe())),
@@ -165,11 +194,18 @@ impl UsagePane {
         self.draw_rows(frame, body);
 
         let (text, style) = match notice {
-            Some(notice) => (format!(" {notice}"), Style::default().fg(Color::LightYellow)),
+            Some(notice) => (
+                format!(" {notice}"),
+                Style::default().fg(Color::LightYellow),
+            ),
             None => (
                 format!(
                     " →/Enter: open  ←/Backspace: up  f: {}  a: by {}  Esc: search  Alt+C: copy path  Alt+L: open folder  Ctrl+E: edit  Alt+U: update index",
-                    if self.view.largest_files { "directories" } else { "largest files" },
+                    if self.view.largest_files {
+                        "directories"
+                    } else {
+                        "largest files"
+                    },
                     self.view.measure.other().label()
                 ),
                 muted,
@@ -188,8 +224,14 @@ impl UsagePane {
             .map(|row| {
                 let share = row.share(view);
                 let mut spans = vec![
-                    Span::raw(format!("{:>11} ", format_bytes(row.totals.get(view.measure)))),
-                    Span::styled(format!("{:>4.0}% ", share * 100.0), Style::default().fg(MUTED_UI_FG)),
+                    Span::raw(format!(
+                        "{:>11} ",
+                        format_bytes(row.totals.get(view.measure))
+                    )),
+                    Span::styled(
+                        format!("{:>4.0}% ", share * 100.0),
+                        Style::default().fg(MUTED_UI_FG),
+                    ),
                 ];
                 if bar_width > 0 {
                     let style = Style::default().fg(Color::Cyan).bg(Color::Indexed(236));
@@ -198,12 +240,20 @@ impl UsagePane {
                 let used: usize = spans.iter().map(Span::width).sum();
                 let name = sanitize_for_terminal(&row.name) + row.slash();
                 let style = if row.is_dir() {
-                    Style::default().fg(Color::LightBlue).add_modifier(Modifier::BOLD)
+                    Style::default()
+                        .fg(Color::LightBlue)
+                        .add_modifier(Modifier::BOLD)
                 } else {
                     Style::default()
                 };
-                spans.push(Span::styled(shorten_start(name, width.saturating_sub(used)), style));
-                spans.push(Span::styled(format!("  {}", row.note()), Style::default().fg(MUTED_UI_FG)));
+                spans.push(Span::styled(
+                    shorten_start(name, width.saturating_sub(used)),
+                    style,
+                ));
+                spans.push(Span::styled(
+                    format!("  {}", row.note()),
+                    Style::default().fg(MUTED_UI_FG),
+                ));
                 ListItem::new(Line::from(spans))
             })
             .collect();
@@ -257,36 +307,50 @@ mod tests {
         let top = b.add_dir(b"/r", NO_PARENT, 1, 1, 0, 0, 0, 0).unwrap();
         if with_sub {
             let sub = b.add_dir(b"/r/sub", top, 1, 2, 0, 0, 0, 0).unwrap();
-            b.add_entry(top, sub, b"sub", TypeFlags::DIR.bits(), 0, 0).unwrap();
+            b.add_entry(top, sub, b"sub", TypeFlags::DIR.bits(), 0, 0)
+                .unwrap();
             for (name, size) in names {
                 b.add_entry(sub, NO_CHILD_DIR, name, 0, 0, *size).unwrap();
             }
         }
-        Arc::new(IndexSet::own(Arc::new(IndexFile::from_bytes(b.serialize().unwrap()).unwrap())))
+        Arc::new(IndexSet::own(Arc::new(
+            IndexFile::from_bytes(b.serialize().unwrap()).unwrap(),
+        )))
     }
 
     #[test]
     fn keys_move_between_directories_and_files() {
         let set = index(&[(b"big", 3 << 20), (b"small", 1 << 20)], true);
         let mut pane = UsagePane::open(Arc::clone(&set), Some(b"/r"), Measure::Disk).unwrap();
-        let press = |pane: &mut UsagePane, code| pane.handle_key(&set, KeyEvent::new(code, KeyModifiers::NONE));
+        let press = |pane: &mut UsagePane, code| {
+            pane.handle_key(&set, KeyEvent::new(code, KeyModifiers::NONE))
+        };
         let mut term = Terminal::new(TestBackend::new(110, 12)).unwrap();
         let mut draw = |pane: &mut UsagePane| -> String {
             term.draw(|f| pane.draw(f, None)).unwrap();
             let cells = term.backend().buffer().content();
-            cells.chunks(110).map(|r| r.iter().map(|c| c.symbol()).collect::<String>() + "\n").collect()
+            cells
+                .chunks(110)
+                .map(|r| r.iter().map(|c| c.symbol()).collect::<String>() + "\n")
+                .collect()
         };
 
         assert!(draw(&mut pane).contains("sub/  2 files"));
         press(&mut pane, KeyCode::Right);
         let screen = draw(&mut pane);
-        assert!(screen.contains("/r/sub") && screen.contains("3.00 MiB   75% ███████████████ "), "{screen}");
+        assert!(
+            screen.contains("/r/sub") && screen.contains("3.00 MiB   75% ███████████████ "),
+            "{screen}"
+        );
         press(&mut pane, KeyCode::Down);
         assert_eq!(pane.selected().unwrap().name, b"small");
         assert_eq!(press(&mut pane, KeyCode::Right), KeyOutcome::None);
         assert_eq!(press(&mut pane, KeyCode::Enter), KeyOutcome::Confirm);
         press(&mut pane, KeyCode::Char('a'));
-        assert_eq!((pane.view.measure, pane.selected().unwrap().name.as_slice()), (Measure::Size, &b"small"[..]));
+        assert_eq!(
+            (pane.view.measure, pane.selected().unwrap().name.as_slice()),
+            (Measure::Size, &b"small"[..])
+        );
 
         press(&mut pane, KeyCode::Backspace);
         assert_eq!(pane.selected().unwrap().name, b"sub");

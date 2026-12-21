@@ -77,6 +77,17 @@ else
   warn_missing "cargo clippy"
 fi
 
+# 3b. Formatting check (rustfmt)
+if cargo fmt --version >/dev/null 2>&1; then
+  step "Checking formatting with cargo fmt --all -- --check..."
+  cargo fmt --all -- --check
+elif [[ "$CI_MODE" -eq 1 ]]; then
+  echo "ERROR: cargo fmt is required in --ci mode." >&2
+  exit 1
+else
+  warn_missing "cargo fmt"
+fi
+
 # 4. Tests
 if [[ "$SKIP_TESTS" -eq 0 ]]; then
   step "Running test suite..."

@@ -20,7 +20,6 @@ pub(super) enum ParseOutcome {
     TooLarge,
 }
 
-
 pub(super) fn parse_http_request(stream: &mut TcpStream) -> std::io::Result<ParseOutcome> {
     let mut reader = BufReader::new(stream.try_clone()?.take(MAX_HTTP_HEADER_BYTES));
     let mut request_line = String::new();
@@ -158,7 +157,6 @@ pub(super) fn write_response(
     stream.flush()
 }
 
-
 pub(super) fn strip_port(host: &str) -> &str {
     if host.starts_with('[') {
         if let Some(end) = host.find(']') {
@@ -189,7 +187,11 @@ pub fn parse_query_params(query: &str) -> HashMap<String, String> {
 
 /// The value of a parameter as it is, also when it is not valid text.
 pub(super) fn query_param_bytes(query: &str, key: &str) -> Option<Vec<u8>> {
-    query.split('&').filter_map(|pair| pair.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| percent_decode_bytes(v))
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| percent_decode_bytes(v))
 }
 
 /// Keeps `/`, so that paths stay readable in the address of the page.
@@ -265,4 +267,3 @@ pub fn json_str(s: &str) -> String {
     out.push('"');
     out
 }
-

@@ -393,9 +393,13 @@ impl TuiState {
                 .min(self.hits.len() - 1);
             self.list_state.select(Some(sel));
         }
-        let new_key = self
-            .selected_hit()
-            .map(|h| (h.hit.source, h.hit.entry_idx, h.content.as_ref().map(|c| c.line_no)));
+        let new_key = self.selected_hit().map(|h| {
+            (
+                h.hit.source,
+                h.hit.entry_idx,
+                h.content.as_ref().map(|c| c.line_no),
+            )
+        });
         if new_key != self.preview_key {
             self.preview_key = None;
         }
@@ -496,7 +500,6 @@ impl TuiState {
         self.preview_focused = false;
     }
 }
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum KeyOutcome {
@@ -744,7 +747,6 @@ pub(super) fn handle_key(state: &mut TuiState, key: KeyEvent) -> KeyOutcome {
     }
 }
 
-
 pub(super) fn find_content_slash(input: &str) -> Option<usize> {
     let bytes = input.as_bytes();
     let mut in_quotes = false;
@@ -757,7 +759,6 @@ pub(super) fn find_content_slash(input: &str) -> Option<usize> {
     }
     None
 }
-
 
 pub(super) fn prev_char_boundary(s: &str, mut idx: usize) -> usize {
     idx = idx.saturating_sub(1);
@@ -777,4 +778,3 @@ pub(super) fn next_char_boundary(s: &str, mut idx: usize) -> usize {
     }
     idx
 }
-

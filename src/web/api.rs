@@ -66,7 +66,10 @@ pub(super) fn handle_api_search(state: &WebState, params: &HashMap<String, Strin
     if let Some(sort) = params.get("sort").and_then(|s| SortOrder::from_name(s)) {
         query.sort = sort;
     }
-    let problem_json = query.problem.as_deref().map_or("null".to_string(), json_str);
+    let problem_json = query
+        .problem
+        .as_deref()
+        .map_or("null".to_string(), json_str);
     if !type_param.is_empty() && !type_param.eq_ignore_ascii_case("all") {
         if let Some(tf) = TypeFlags::from_name(type_param) {
             query.type_filter = query.type_filter.union(tf);
@@ -166,7 +169,9 @@ fn format_hit_json(
     let name_str = sanitize_for_terminal(name_bytes);
     let full_str = format!("{dir_str}{name_str}");
 
-    let detail_json = query.detail().map_or("null".to_string(), |d| json_str(&d.format(hit.value)));
+    let detail_json = query
+        .detail()
+        .map_or("null".to_string(), |d| json_str(&d.format(hit.value)));
     let marks = highlight_positions(name_bytes, &query.terms);
     let hl_indices: Vec<String> = byte_marks_to_utf16_indices(name_bytes, &marks)
         .into_iter()
@@ -199,15 +204,24 @@ fn resolve_requested_entry(
         .and_then(|v| v.parse::<u64>().ok())
         .and_then(decode_hit_id)
     else {
-        return Err(("400 Bad Request", r#"{"error":"Missing or invalid id"}"#.to_string()));
+        return Err((
+            "400 Bad Request",
+            r#"{"error":"Missing or invalid id"}"#.to_string(),
+        ));
     };
     if set.entry(source, entry_idx).is_none() {
-        return Err(("404 Not Found", r#"{"error":"Entry not found"}"#.to_string()));
+        return Err((
+            "404 Not Found",
+            r#"{"error":"Entry not found"}"#.to_string(),
+        ));
     }
     let mut path = Vec::with_capacity(256);
     match HitVerifier::new(set, true).verify_id(source, entry_idx, &mut path) {
         Some((_, entry)) => Ok((TypeFlags(entry.type_flags), path)),
-        None => Err(("403 Forbidden", r#"{"error":"Permission denied"}"#.to_string())),
+        None => Err((
+            "403 Forbidden",
+            r#"{"error":"Permission denied"}"#.to_string(),
+        )),
     }
 }
 
@@ -259,7 +273,10 @@ pub(super) fn handle_api_preview(
         }
         None => {
             let lines: Vec<String> = preview.body_lines.iter().map(|s| json_str(s)).collect();
-            format!("\"lines\":[{}],\"first_line\":null,\"matches\":[]", lines.join(","))
+            format!(
+                "\"lines\":[{}],\"first_line\":null,\"matches\":[]",
+                lines.join(",")
+            )
         }
     };
     let meta_json: Vec<String> = preview.metadata_lines.iter().map(|s| json_str(s)).collect();
@@ -279,17 +296,26 @@ pub(super) fn handle_api_preview(
 pub(super) fn handle_api_usage(state: &WebState, query: &str) -> (&'static str, String) {
     let params = parse_query_params(query);
     let Some((index_number, set)) = state.current() else {
-        return ("200 OK", r#"{"error":"There is no index yet. Update the index first."}"#.to_string());
+        return (
+            "200 OK",
+            r#"{"error":"There is no index yet. Update the index first."}"#.to_string(),
+        );
     };
     let usage = set.usage();
-    let measure = if params.get("by").is_some_and(|v| v == "size") { Measure::Size } else { Measure::Disk };
+    let measure = if params.get("by").is_some_and(|v| v == "size") {
+        Measure::Size
+    } else {
+        Measure::Disk
+    };
     let largest = params.get("files").is_some_and(|v| v == "1");
     let view = |path: Option<&[u8]>| usage.view(&set, path, largest, measure, MAX_ROWS);
 
     // File names need not be valid text, so paths are passed as bytes.
     let path = query_param_bytes(query, "path").unwrap_or_default();
     let found = if params.contains_key("id") {
-        let hit = state.set_of_request(&params).and_then(|of_hit| resolve_requested_entry(&of_hit, &params));
+        let hit = state
+            .set_of_request(&params)
+            .and_then(|of_hit| resolve_requested_entry(&of_hit, &params));
         match hit {
             Ok((tf, path)) if tf.contains(TypeFlags::DIR) => view(Some(&path)),
             Ok((_, path)) => parent_path(&path).and_then(|p| view(Some(p))),
@@ -303,7 +329,10 @@ pub(super) fn handle_api_usage(state: &WebState, query: &str) -> (&'static str, 
         None
     };
     let Some(view) = found.or_else(|| view(usage.start(&set).as_deref())) else {
-        return ("404 Not Found", r#"{"error":"This folder is not in the index."}"#.to_string());
+        return (
+            "404 Not Found",
+            r#"{"error":"This folder is not in the index."}"#.to_string(),
+        );
     };
 
     let moved = !path.is_empty() && path != b"top" && view.path.as_ref() != Some(&path);
@@ -330,11 +359,15 @@ pub(super) fn handle_api_usage(state: &WebState, query: &str) -> (&'static str, 
         "{{\"index\":{index_number},\"title\":{},\"address\":{},\"up\":{},\"is_top\":{},\"moved\":{moved},\"total\":{},\"updated\":{},\"rest\":{},\"rows\":[{}]}}",
         json_str(&view.title()),
         address(view.path.as_deref()),
-        view.up.as_ref().map_or("null".to_string(), |up| address(up.as_deref())),
+        view.up
+            .as_ref()
+            .map_or("null".to_string(), |up| address(up.as_deref())),
         view.path.is_none(),
         json_str(&view.total.describe()),
         json_str(&set.updated_label()),
-        view.rest.describe(measure).map_or("null".to_string(), |r| json_str(&r)),
+        view.rest
+            .describe(measure)
+            .map_or("null".to_string(), |r| json_str(&r)),
         rows.join(",")
     );
     ("200 OK", body)
@@ -355,14 +388,23 @@ pub(super) fn handle_api_open(state: &WebState, query: &str) -> (&'static str, S
         Err(response) => return response,
     };
     let as_folder = params.get("folder").is_some_and(|v| v == "1");
-    let place = query_param_bytes(query, "path").filter(|_| as_folder && !params.contains_key("id"));
+    let place =
+        query_param_bytes(query, "path").filter(|_| as_folder && !params.contains_key("id"));
     let (type_flags, path_buf) = match place {
         // Only directories that are in the index and that the user may see.
-        Some(path) if set.usage().view(&set, Some(&path), false, Measure::Disk, 0).is_some() => {
+        Some(path)
+            if set
+                .usage()
+                .view(&set, Some(&path), false, Measure::Disk, 0)
+                .is_some() =>
+        {
             (TypeFlags::DIR, path)
         }
         Some(_) => {
-            return ("404 Not Found", r#"{"error":"This folder is not in the index."}"#.to_string());
+            return (
+                "404 Not Found",
+                r#"{"error":"This folder is not in the index."}"#.to_string(),
+            );
         }
         None => match resolve_requested_entry(&set, params) {
             Ok(found) => found,
@@ -374,9 +416,15 @@ pub(super) fn handle_api_open(state: &WebState, query: &str) -> (&'static str, S
         return match open_folder(Path::new(OsStr::from_bytes(&path_buf)), is_dir) {
             Ok(folder) => {
                 let shown = sanitize_for_terminal(folder.as_os_str().as_bytes());
-                ("200 OK", format!("{{\"ok\":true,\"folder\":{}}}", json_str(&shown)))
+                (
+                    "200 OK",
+                    format!("{{\"ok\":true,\"folder\":{}}}", json_str(&shown)),
+                )
             }
-            Err(msg) => ("500 Internal Server Error", format!("{{\"error\":{}}}", json_str(&msg))),
+            Err(msg) => (
+                "500 Internal Server Error",
+                format!("{{\"error\":{}}}", json_str(&msg)),
+            ),
         };
     }
     let focus_line = params.get("line").and_then(|v| v.parse::<usize>().ok());
@@ -475,4 +523,3 @@ pub(super) fn byte_marks_to_utf16_indices(raw_bytes: &[u8], marks: &[bool]) -> V
     }
     out
 }
-

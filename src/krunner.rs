@@ -30,7 +30,9 @@ use crate::search::ranker::{SearchContext, SearchHit};
 use crate::search::set::{HitVerifier, IndexSet};
 use crate::security::is_running_as_root;
 use crate::system_index::{Fingerprint, SystemIndexWatcher};
-use crate::web::{file_fingerprint, load_index_with_fingerprint, percent_decode_bytes, percent_encode};
+use crate::web::{
+    file_fingerprint, load_index_with_fingerprint, percent_decode_bytes, percent_encode,
+};
 
 const BUS_NAME: &str = "io.github.alun_hub.flocate";
 const OBJECT_PATH: &str = "/runner";
@@ -58,7 +60,14 @@ const SEARCH_WINDOW: &str =
     r#"p=$("$0" -i -- "$@") && [ -n "$p" ] && setsid -f dolphin --select "$p" >/dev/null 2>&1"#;
 
 /// id, text, icon, category relevance (0-100), relevance (0-1), properties
-type Match = (String, String, String, i32, f64, HashMap<String, Variant<'static>>);
+type Match = (
+    String,
+    String,
+    String,
+    i32,
+    f64,
+    HashMap<String, Variant<'static>>,
+);
 
 #[derive(Debug, PartialEq)]
 struct Row {
@@ -88,7 +97,8 @@ fn parse(text: &str) -> Option<(Query, bool)> {
     }
     if files_only {
         // Reading every text file on the computer takes too long for a list that updates while typing.
-        let narrowed = !query.terms.is_empty() || !query.type_filter.is_empty() || !query.filter.is_empty();
+        let narrowed =
+            !query.terms.is_empty() || !query.type_filter.is_empty() || !query.filter.is_empty();
         return (query.content_query.is_none() || narrowed).then_some((query, true));
     }
     if query.terms.is_empty()
@@ -106,17 +116,34 @@ fn find(set: &IndexSet, text: &str, cancel: &AtomicBool) -> Vec<Row> {
     let Some((query, files_only)) = parse(text) else {
         return Vec::new();
     };
-    let ctx = SearchContext { cwd: None, ..SearchContext::current() };
+    let ctx = SearchContext {
+        cwd: None,
+        ..SearchContext::current()
+    };
     let hits: Vec<(SearchHit, Option<String>)> = if query.content_query.is_some() {
-        set.search_content(&query, &ctx, Some(cancel), Some(MAX_ROWS), DEFAULT_MAX_GREP_FILE_SIZE)
-            .map(|(hits, _)| hits.into_iter().map(|h| (h.hit, Some(content_label(&h)))).collect())
+        set.search_content(
+            &query,
+            &ctx,
+            Some(cancel),
+            Some(MAX_ROWS),
+            DEFAULT_MAX_GREP_FILE_SIZE,
+        )
+        .map(|(hits, _)| {
+            hits.into_iter()
+                .map(|h| (h.hit, Some(content_label(&h))))
+                .collect()
+        })
     } else {
         set.search(&query, &ctx, Some(cancel), Some(SPARE_HITS))
             .map(|(hits, _)| hits.into_iter().map(|h| (h, None)).collect())
     }
     .unwrap_or_default();
 
-    let limit = if files_only { MAX_ROWS } else { MAX_ROWS_WITHOUT_PREFIX };
+    let limit = if files_only {
+        MAX_ROWS
+    } else {
+        MAX_ROWS_WITHOUT_PREFIX
+    };
     let mut verifier = HitVerifier::new(set, false);
     let mut path = Vec::new();
     let mut rows = Vec::new();
@@ -129,7 +156,12 @@ fn find(set: &IndexSet, text: &str, cancel: &AtomicBool) -> Vec<Row> {
             continue;
         }
         if let Some((_, entry)) = verifier.verify(&hit, &mut path) {
-            rows.push(file_row(&path, TypeFlags(entry.type_flags), line, ctx.home.as_deref()));
+            rows.push(file_row(
+                &path,
+                TypeFlags(entry.type_flags),
+                line,
+                ctx.home.as_deref(),
+            ));
         }
     }
     if cancel.load(Ordering::Relaxed) {
@@ -137,7 +169,11 @@ fn find(set: &IndexSet, text: &str, cancel: &AtomicBool) -> Vec<Row> {
     }
     if files_only && query.problem.is_none() {
         let (search, _) = split_prefix(text);
-        let text = if rows.is_empty() { "No files found. Search in flocate" } else { "Show all in flocate" };
+        let text = if rows.is_empty() {
+            "No files found. Search in flocate"
+        } else {
+            "Show all in flocate"
+        };
         rows.push(Row {
             id: format!("{ID_SEARCH}{search}"),
             text: text.to_string(),
@@ -156,8 +192,16 @@ fn content_label(hit: &ContentSearchHit) -> String {
 
 fn file_row(path: &[u8], types: TypeFlags, line: Option<String>, home: Option<&[u8]>) -> Row {
     let split = path.iter().rposition(|&b| b == b'/').unwrap_or(0);
-    let name = if path.len() > 1 { &path[split + 1..] } else { path };
-    let folder = if split == 0 { &b"/"[..] } else { &path[..split] };
+    let name = if path.len() > 1 {
+        &path[split + 1..]
+    } else {
+        path
+    };
+    let folder = if split == 0 {
+        &b"/"[..]
+    } else {
+        &path[..split]
+    };
     let short = home
         .filter(|home| home.len() > 1)
         .and_then(|home| folder.strip_prefix(home))
@@ -181,12 +225,14 @@ fn icon_name(name: &[u8], types: TypeFlags) -> &'static str {
     if types.contains(TypeFlags::DIR) {
         return "folder";
     }
-    let ext = name.iter().rposition(|&b| b == b'.').map_or(&b""[..], |dot| &name[dot + 1..]);
+    let ext = name
+        .iter()
+        .rposition(|&b| b == b'.')
+        .map_or(&b""[..], |dot| &name[dot + 1..]);
     match ext.to_ascii_lowercase().as_slice() {
         b"pdf" => "application-pdf",
-        b"png" | b"jpg" | b"jpeg" | b"gif" | b"webp" | b"svg" | b"heic" | b"avif" | b"bmp" | b"tif" | b"tiff" => {
-            "image-x-generic"
-        }
+        b"png" | b"jpg" | b"jpeg" | b"gif" | b"webp" | b"svg" | b"heic" | b"avif" | b"bmp"
+        | b"tif" | b"tiff" => "image-x-generic",
         b"mp4" | b"mkv" | b"webm" | b"avi" | b"mov" | b"m4v" => "video-x-generic",
         b"mp3" | b"flac" | b"ogg" | b"opus" | b"wav" | b"m4a" => "audio-x-generic",
         b"doc" | b"docx" | b"odt" | b"rtf" => "x-office-document",
@@ -223,7 +269,8 @@ impl State {
     /// Stop the running search, and return the flag of the next one.
     fn replace_search(&self) -> Arc<AtomicBool> {
         let next = Arc::new(AtomicBool::new(false));
-        std::mem::replace(&mut *self.cancel.lock().unwrap(), Arc::clone(&next)).store(true, Ordering::Relaxed);
+        std::mem::replace(&mut *self.cancel.lock().unwrap(), Arc::clone(&next))
+            .store(true, Ordering::Relaxed);
         next
     }
 
@@ -291,10 +338,18 @@ impl Runner {
         let files_only = split_prefix(&query).1;
         let rows = blocking::unblock(move || state.search(&query, &cancel)).await;
         self.state.touch();
-        rows.into_iter().enumerate().map(|(i, row)| to_match(row, i, files_only)).collect()
+        rows.into_iter()
+            .enumerate()
+            .map(|(i, row)| to_match(row, i, files_only))
+            .collect()
     }
 
-    async fn run(&self, #[zbus(connection)] conn: &Connection, match_id: String, action_id: String) {
+    async fn run(
+        &self,
+        #[zbus(connection)] conn: &Connection,
+        match_id: String,
+        action_id: String,
+    ) {
         self.state.touch();
         let token = self.activation_token.lock().unwrap().take();
         if let Err(msg) = run_match(conn, &self.state.program, &match_id, &action_id, token).await {
@@ -320,7 +375,14 @@ fn to_match(row: Row, position: usize, files_only: bool) -> Match {
     };
     let category = if files_only { 100 } else { 30 };
     let relevance = 1.0 - position as f64 * 0.05;
-    (row.id, row.text, row.icon.to_string(), category, relevance, properties)
+    (
+        row.id,
+        row.text,
+        row.icon.to_string(),
+        category,
+        relevance,
+        properties,
+    )
 }
 
 async fn run_match(
@@ -332,7 +394,15 @@ async fn run_match(
 ) -> Result<(), String> {
     if let Some(search) = id.strip_prefix(ID_SEARCH) {
         let mut cmd = in_own_scope("konsole");
-        cmd.args(["--separate", "--hide-menubar", "--hide-tabbar", "-e", "sh", "-c", SEARCH_WINDOW]);
+        cmd.args([
+            "--separate",
+            "--hide-menubar",
+            "--hide-tabbar",
+            "-e",
+            "sh",
+            "-c",
+            SEARCH_WINDOW,
+        ]);
         cmd.arg(program).args(search.split_whitespace());
         return start(cmd, token);
     }
@@ -346,14 +416,25 @@ async fn run_match(
     if action == ACTION_COPY {
         return copy(conn, &bytes).await;
     }
-    path.symlink_metadata().map_err(|e| format!("{shown}: {e}"))?;
+    path.symlink_metadata()
+        .map_err(|e| format!("{shown}: {e}"))?;
     let mut cmd = in_own_scope("xdg-open");
     // Programs, scripts and launchers are never started, only shown.
     if action == ACTION_FOLDER || !(path.is_dir() || is_safe_to_open(path)) {
         let url = format!("file://{}", percent_encode(&bytes));
         let args = (vec![url], token.clone().unwrap_or_default());
         let name = "org.freedesktop.FileManager1";
-        if conn.call_method(Some(name), "/org/freedesktop/FileManager1", Some(name), "ShowItems", &args).await.is_ok() {
+        if conn
+            .call_method(
+                Some(name),
+                "/org/freedesktop/FileManager1",
+                Some(name),
+                "ShowItems",
+                &args,
+            )
+            .await
+            .is_ok()
+        {
             return Ok(());
         }
         cmd.arg(path.parent().unwrap_or(path));
@@ -368,7 +449,17 @@ async fn copy(conn: &Connection, path: &[u8]) -> Result<(), String> {
     if let Ok(text) = std::str::from_utf8(path) {
         let name = "org.kde.klipper";
         let interface = "org.kde.klipper.klipper";
-        if conn.call_method(Some(name), "/klipper", Some(interface), "setClipboardContents", &text).await.is_ok() {
+        if conn
+            .call_method(
+                Some(name),
+                "/klipper",
+                Some(interface),
+                "setClipboardContents",
+                &text,
+            )
+            .await
+            .is_ok()
+        {
             return Ok(());
         }
     }
@@ -381,8 +472,9 @@ async fn copy(conn: &Connection, path: &[u8]) -> Result<(), String> {
 
 /// Systemd may end everything that this service started together with it, so windows get a scope of their own.
 fn in_own_scope(program: &str) -> Command {
-    let has_systemd_run = std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("systemd-run").is_file()));
+    let has_systemd_run = std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| dir.join("systemd-run").is_file())
+    });
     if !has_systemd_run {
         return Command::new(program);
     }
@@ -416,7 +508,16 @@ async fn notify(conn: &Connection, message: &str) {
     let hints: HashMap<&str, Variant<'_>> = HashMap::new();
     let actions: Vec<&str> = Vec::new();
     let body = message.replace('&', "&amp;").replace('<', "&lt;");
-    let args = ("flocate", 0u32, "system-search", "flocate", body.as_str(), actions, hints, -1i32);
+    let args = (
+        "flocate",
+        0u32,
+        "system-search",
+        "flocate",
+        body.as_str(),
+        actions,
+        hints,
+        -1i32,
+    );
     // Without waiting for an answer, since KRunner waits for ours.
     let message = Message::method_call("/org/freedesktop/Notifications", "Notify")
         .destination(name)
@@ -441,14 +542,24 @@ pub fn run_krunner(
     let state = Arc::new(State {
         db_path: cfg.db_path.clone(),
         program: std::env::current_exe().unwrap_or_else(|_| "flocate".into()),
-        loaded: Mutex::new(Loaded { set: Arc::new(IndexSet::new(own, system)), fingerprint, watcher }),
+        loaded: Mutex::new(Loaded {
+            set: Arc::new(IndexSet::new(own, system)),
+            fingerprint,
+            watcher,
+        }),
         cancel: Mutex::default(),
         last_used: Mutex::new(Instant::now()),
     });
-    let runner = Runner { state: Arc::clone(&state), activation_token: Mutex::new(None) };
+    let runner = Runner {
+        state: Arc::clone(&state),
+        activation_token: Mutex::new(None),
+    };
     zbus::block_on(async {
-        let _conn =
-            connection::Builder::session().name(BUS_NAME).serve_at(OBJECT_PATH, runner).build().await?;
+        let _conn = connection::Builder::session()
+            .name(BUS_NAME)
+            .serve_at(OBJECT_PATH, runner)
+            .build()
+            .await?;
         // The connection answers in the background.
         blocking::unblock(move || {
             loop {
@@ -485,8 +596,16 @@ mod tests {
 
     #[test]
     fn rows_describe_files() {
-        let row = file_row("/home/me/å b/x.PDF".as_bytes(), TypeFlags::DOC, None, Some(b"/home/me"));
-        assert_eq!((row.text.as_str(), row.subtext.as_str(), row.icon), ("x.PDF", "~/å b", "application-pdf"));
+        let row = file_row(
+            "/home/me/å b/x.PDF".as_bytes(),
+            TypeFlags::DOC,
+            None,
+            Some(b"/home/me"),
+        );
+        assert_eq!(
+            (row.text.as_str(), row.subtext.as_str(), row.icon),
+            ("x.PDF", "~/å b", "application-pdf")
+        );
         assert_eq!(row.url.as_deref(), Some("file:///home/me/%C3%A5%20b/x.PDF"));
         let row = file_row(b"/home/me2/a", TypeFlags::DIR, None, Some(b"/home/me"));
         assert_eq!((row.subtext.as_str(), row.icon), ("/home/me2", "folder"));
@@ -494,7 +613,10 @@ mod tests {
 
         // Names that are not text survive the way to KRunner and back.
         let row = file_row(b"/a/\xff%41\n", TypeFlags::DOC, None, None);
-        assert_eq!(percent_decode_bytes(row.id.strip_prefix(ID_FILE).unwrap()), b"/a/\xff%41\n");
+        assert_eq!(
+            percent_decode_bytes(row.id.strip_prefix(ID_FILE).unwrap()),
+            b"/a/\xff%41\n"
+        );
     }
 
     #[test]
@@ -510,12 +632,18 @@ mod tests {
         fs::remove_file(base.join("files/gone-nginx")).unwrap();
         let set = IndexSet::own(Arc::new(IndexFile::open(&base.join("db")).unwrap()));
         let texts = |q: &str| -> Vec<String> {
-            find(&set, q, &AtomicBool::new(false)).into_iter().map(|r| r.text).collect()
+            find(&set, q, &AtomicBool::new(false))
+                .into_iter()
+                .map(|r| r.text)
+                .collect()
         };
 
         assert_eq!(texts("nginx"), ["nginx.conf"]);
         assert!(texts("ngnix").is_empty());
-        assert_eq!(texts("f ngnix"), ["nginx.conf", "my-nginx.txt", "Show all in flocate"]);
+        assert_eq!(
+            texts("f ngnix"),
+            ["nginx.conf", "my-nginx.txt", "Show all in flocate"]
+        );
         assert_eq!(texts("f qqqqqq"), ["No files found. Search in flocate"]);
         let found = find(&set, "f @conf /listen", &AtomicBool::new(false));
         assert!(found[0].subtext.ends_with(" – 1: listen 80"), "{found:?}");

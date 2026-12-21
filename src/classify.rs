@@ -237,8 +237,8 @@ fn classify_by_name(name: &[u8], rules: Option<&ClassifyRules>) -> TypeFlags {
         b"rs" | b"c" | b"h" | b"cc" | b"cpp" | b"cxx" | b"hpp" | b"hh" | b"go" | b"js" | b"mjs"
         | b"cjs" | b"ts" | b"tsx" | b"jsx" | b"java" | b"kt" | b"kts" | b"zig" | b"swift"
         | b"cs" | b"php" | b"scala" | b"ex" | b"exs" | b"erl" | b"hs" | b"ml" | b"mli" | b"nim"
-        | b"v" | b"s" | b"asm" | b"sql" | b"html" | b"htm" | b"css" | b"scss" | b"less" | b"xml"
-        | b"vue" | b"svelte" => TypeFlags::CODE,
+        | b"v" | b"s" | b"asm" | b"sql" | b"html" | b"htm" | b"css" | b"scss" | b"less"
+        | b"xml" | b"vue" | b"svelte" => TypeFlags::CODE,
 
         // DOC
         b"md" | b"markdown" | b"txt" | b"pdf" | b"rst" | b"org" | b"man" | b"1" | b"2" | b"3"
@@ -313,9 +313,7 @@ fn is_under_path_segment(dir_path: &[u8], prefix: &[u8]) -> bool {
     if dir_path == prefix {
         return true;
     }
-    dir_path.len() > prefix.len()
-        && dir_path.starts_with(prefix)
-        && dir_path[prefix.len()] == b'/'
+    dir_path.len() > prefix.len() && dir_path.starts_with(prefix) && dir_path[prefix.len()] == b'/'
 }
 
 fn contains_subpath(dir_path: &[u8], needle: &[u8]) -> bool {
@@ -380,36 +378,12 @@ pub fn dir_noise_level_with_rules(
     }
 
     let own = match dir_name {
-        b".git"
-        | b".hg"
-        | b".svn"
-        | b"node_modules"
-        | b"target"
-        | b"__pycache__"
-        | b".venv"
-        | b"venv"
-        | b".tox"
-        | b".mypy_cache"
-        | b".pytest_cache"
-        | b".ruff_cache"
-        | b".cargo"
-        | b".npm"
-        | b".pnpm-store"
-        | b".yarn"
-        | b".rustup" => 3,
+        b".git" | b".hg" | b".svn" | b"node_modules" | b"target" | b"__pycache__" | b".venv"
+        | b"venv" | b".tox" | b".mypy_cache" | b".pytest_cache" | b".ruff_cache" | b".cargo"
+        | b".npm" | b".pnpm-store" | b".yarn" | b".rustup" => 3,
 
-        b".cache"
-        | b"cache"
-        | b"Cache"
-        | b"Caches"
-        | b"vendor"
-        | b"dist"
-        | b"build"
-        | b"_build"
-        | b".gradle"
-        | b".m2"
-        | b"Trash"
-        | b"lost+found" => 2,
+        b".cache" | b"cache" | b"Cache" | b"Caches" | b"vendor" | b"dist" | b"build"
+        | b"_build" | b".gradle" | b".m2" | b"Trash" | b"lost+found" => 2,
 
         // `.config` is intentionally NOT noisy (user configs are high-value!).
         b".config" | b".local" => 0,
@@ -427,7 +401,14 @@ mod tests {
 
     #[test]
     fn extension_beats_directory_rule() {
-        let flags = classify_entry(b"/usr/lib/python3", b"foo.py", 0o100644, false, false, false);
+        let flags = classify_entry(
+            b"/usr/lib/python3",
+            b"foo.py",
+            0o100644,
+            false,
+            false,
+            false,
+        );
         assert!(flags.contains(TypeFlags::SCRIPT));
         assert!(!flags.contains(TypeFlags::LIB));
         assert!(!flags.contains(TypeFlags::BIN));
@@ -435,7 +416,14 @@ mod tests {
 
     #[test]
     fn executable_script_gets_bin_and_script() {
-        let flags = classify_entry(b"/usr/local/bin", b"deploy.sh", 0o100755, false, false, false);
+        let flags = classify_entry(
+            b"/usr/local/bin",
+            b"deploy.sh",
+            0o100755,
+            false,
+            false,
+            false,
+        );
         assert!(flags.contains(TypeFlags::BIN));
         assert!(flags.contains(TypeFlags::SCRIPT));
     }
@@ -514,7 +502,13 @@ mod tests {
         assert_eq!(level(b"/home/a/go/pkg/mod", &rules), 3);
         assert_eq!(level(b"/usr/share/locale", &rules), 1);
         // Only these exact places, not the same names elsewhere.
-        for path in [&b"/home/a/storage"[..], b"/home/a/mock", b"/etc/containers", b"/home/a/docker", b"/home/a/pkg/mod"] {
+        for path in [
+            &b"/home/a/storage"[..],
+            b"/home/a/mock",
+            b"/etc/containers",
+            b"/home/a/docker",
+            b"/home/a/pkg/mod",
+        ] {
             assert_eq!(level(path, &rules), 0);
         }
         assert_eq!(level(b"/home/a/node_modules", &rules), 3);
@@ -537,7 +531,14 @@ mod tests {
     fn rotated_logs_do_not_hijack_compressed_or_code_extensions() {
         let rot1 = classify_entry(b"/var/log", b"syslog.log.1", 0o100644, false, false, false);
         assert!(rot1.contains(TypeFlags::LOG));
-        let rot_date = classify_entry(b"/var/log", b"app.log.2026-12-18", 0o100644, false, false, false);
+        let rot_date = classify_entry(
+            b"/var/log",
+            b"app.log.2026-12-18",
+            0o100644,
+            false,
+            false,
+            false,
+        );
         assert!(rot_date.contains(TypeFlags::LOG));
         let rot_old = classify_entry(b"/var/log", b"app.log.old", 0o100644, false, false, false);
         assert!(rot_old.contains(TypeFlags::LOG));
@@ -546,7 +547,14 @@ mod tests {
         assert!(gz.contains(TypeFlags::ARCHIVE));
         assert!(!gz.contains(TypeFlags::LOG));
 
-        let rs = classify_entry(b"/home/u/src", b"parse.log.rs", 0o100644, false, false, false);
+        let rs = classify_entry(
+            b"/home/u/src",
+            b"parse.log.rs",
+            0o100644,
+            false,
+            false,
+            false,
+        );
         assert!(rs.contains(TypeFlags::CODE));
         assert!(!rs.contains(TypeFlags::LOG));
     }

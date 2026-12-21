@@ -31,8 +31,14 @@ pub fn copy<W: Write>(text: &[u8], tty: &mut W) -> io::Result<Copied> {
         tools.push(("xclip", &["-selection", "clipboard"]));
         tools.push(("xsel", &["--clipboard", "--input"]));
     }
-    let copied = tools.iter().any(|(program, args)| run_tool(program, args, text));
-    Ok(if copied { Copied::Clipboard } else { Copied::Terminal })
+    let copied = tools
+        .iter()
+        .any(|(program, args)| run_tool(program, args, text));
+    Ok(if copied {
+        Copied::Clipboard
+    } else {
+        Copied::Terminal
+    })
 }
 
 /// The clipboard programs read all text, then leave a child behind that serves it.
@@ -47,7 +53,10 @@ fn run_tool(program: &str, args: &[&str], text: &[u8]) -> bool {
         return false;
     };
     // A path fits in the pipe, so this does not block. Dropping the pipe ends the input.
-    let written = child.stdin.take().is_some_and(|mut pipe| pipe.write_all(text).is_ok());
+    let written = child
+        .stdin
+        .take()
+        .is_some_and(|mut pipe| pipe.write_all(text).is_ok());
     let started = Instant::now();
     while started.elapsed() < TOOL_TIMEOUT {
         match child.try_wait() {
@@ -65,7 +74,8 @@ fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let group = chunk.iter().fold(0u32, |acc, &b| (acc << 8) | u32::from(b)) << (8 * (3 - chunk.len()));
+        let group =
+            chunk.iter().fold(0u32, |acc, &b| (acc << 8) | u32::from(b)) << (8 * (3 - chunk.len()));
         for i in 0..4 {
             if i <= chunk.len() {
                 out.push(ALPHABET[(group >> (18 - 6 * i)) as usize & 63] as char);

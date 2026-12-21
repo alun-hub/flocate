@@ -92,7 +92,10 @@ pub fn parse_mountinfo(data: &[u8]) -> Vec<MountEntry> {
 }
 
 fn parse_mountinfo_line(line: &[u8]) -> Option<MountEntry> {
-    let fields: Vec<&[u8]> = line.split(|&b| b == b' ').filter(|f| !f.is_empty()).collect();
+    let fields: Vec<&[u8]> = line
+        .split(|&b| b == b' ')
+        .filter(|f| !f.is_empty())
+        .collect();
     if fields.len() < 9 {
         return None;
     }
@@ -112,14 +115,23 @@ fn parse_mountinfo_line(line: &[u8]) -> Option<MountEntry> {
         fs_root,
         mount_point,
         fs_type,
-        source: fields.get(sep_idx + 2).map(|f| unescape_mount_path(f)).unwrap_or_default(),
+        source: fields
+            .get(sep_idx + 2)
+            .map(|f| unescape_mount_path(f))
+            .unwrap_or_default(),
     })
 }
 
 fn parse_major_minor(field: &[u8]) -> Option<(u32, u32)> {
     let colon = field.iter().position(|&b| b == b':')?;
-    let major = std::str::from_utf8(&field[..colon]).ok()?.parse::<u32>().ok()?;
-    let minor = std::str::from_utf8(&field[colon + 1..]).ok()?.parse::<u32>().ok()?;
+    let major = std::str::from_utf8(&field[..colon])
+        .ok()?
+        .parse::<u32>()
+        .ok()?;
+    let minor = std::str::from_utf8(&field[colon + 1..])
+        .ok()?
+        .parse::<u32>()
+        .ok()?;
     Some((major, minor))
 }
 
@@ -158,10 +170,7 @@ fn build_mount_filter(
     exclude: &ExcludeRules,
 ) -> MountFilter {
     // Normalize root paths to raw bytes without trailing slash.
-    let norm_roots: Vec<Vec<u8>> = roots
-        .iter()
-        .map(|r| normalize_root_bytes(r))
-        .collect();
+    let norm_roots: Vec<Vec<u8>> = roots.iter().map(|r| normalize_root_bytes(r)).collect();
 
     // Determine which mount points host a chosen root (longest matching mount_point wins).
     // Those host mounts are NEVER excluded, even if their fs_type is e.g. tmpfs or overlay.
@@ -270,7 +279,10 @@ mod tests {
 
     #[test]
     fn parses_octal_escapes() {
-        assert_eq!(unescape_mount_path(b"/mnt/bind\\040data"), b"/mnt/bind data");
+        assert_eq!(
+            unescape_mount_path(b"/mnt/bind\\040data"),
+            b"/mnt/bind data"
+        );
         assert_eq!(unescape_mount_path(b"/"), b"/");
         assert_eq!(unescape_mount_path(b"/tmp/"), b"/tmp");
     }
@@ -293,7 +305,8 @@ mod tests {
 
     #[test]
     fn chosen_root_on_tmpfs_is_never_excluded() {
-        let filter = MountFilter::from_mountinfo_bytes(SAMPLE_MOUNTINFO, &[PathBuf::from("/run/mytest")]);
+        let filter =
+            MountFilter::from_mountinfo_bytes(SAMPLE_MOUNTINFO, &[PathBuf::from("/run/mytest")]);
         assert!(!filter.is_excluded_mount(b"/run"));
         assert!(filter.is_excluded_mount(b"/proc"));
     }

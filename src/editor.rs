@@ -64,8 +64,8 @@ pub fn build_editor_command(
 
     if let Some(ln) = line.filter(|&n| n > 0) {
         match base_name.as_str() {
-            "vim" | "nvim" | "vi" | "nano" | "emacs" | "emacsclient" | "micro" | "joe"
-            | "less" | "gedit" | "gnome-text-editor" => {
+            "vim" | "nvim" | "vi" | "nano" | "emacs" | "emacsclient" | "micro" | "joe" | "less"
+            | "gedit" | "gnome-text-editor" => {
                 cmd.arg(format!("+{ln}"));
                 cmd.arg("--");
                 cmd.arg(path);
@@ -90,9 +90,9 @@ pub fn build_editor_command(
         }
     } else {
         match base_name.as_str() {
-            "vim" | "nvim" | "vi" | "nano" | "emacs" | "emacsclient" | "micro" | "joe"
-            | "less" | "gedit" | "gnome-text-editor" | "kate" | "kwrite" | "hx" | "helix"
-            | "zed" | "subl" | "sublime_text" | "code" | "codium" | "code-insiders" => {
+            "vim" | "nvim" | "vi" | "nano" | "emacs" | "emacsclient" | "micro" | "joe" | "less"
+            | "gedit" | "gnome-text-editor" | "kate" | "kwrite" | "hx" | "helix" | "zed"
+            | "subl" | "sublime_text" | "code" | "codium" | "code-insiders" => {
                 cmd.arg("--");
                 cmd.arg(path);
             }
@@ -144,7 +144,9 @@ fn ensure_safe_for_xdg_open(path: &Path, meta: &Metadata) -> Result<(), String> 
 
 /// Whether opening `path` in its default application cannot start a program that the file contains.
 pub fn is_safe_to_open(path: &Path) -> bool {
-    ensure_regular_file(path).and_then(|meta| ensure_safe_for_xdg_open(path, &meta)).is_ok()
+    ensure_regular_file(path)
+        .and_then(|meta| ensure_safe_for_xdg_open(path, &meta))
+        .is_ok()
 }
 
 /// Launch the configured CLI editor interactively on `/dev/tty` and wait for it to finish.
@@ -213,11 +215,21 @@ pub fn open_folder(path: &Path, is_dir: bool) -> Result<&Path, String> {
     if is_running_as_root() {
         return Err("The file manager is not started as root.".to_string());
     }
-    if ["WAYLAND_DISPLAY", "DISPLAY"].iter().all(|var| env::var_os(var).is_none_or(|v| v.is_empty())) {
+    if ["WAYLAND_DISPLAY", "DISPLAY"]
+        .iter()
+        .all(|var| env::var_os(var).is_none_or(|v| v.is_empty()))
+    {
         return Err("There is no desktop here to open the folder on.".to_string());
     }
-    let folder = if is_dir { path } else { path.parent().unwrap_or(path) };
-    if !fs::metadata(folder).map_err(|e| format!("Cannot access the folder: {e}"))?.is_dir() {
+    let folder = if is_dir {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    if !fs::metadata(folder)
+        .map_err(|e| format!("Cannot access the folder: {e}"))?
+        .is_dir()
+    {
         return Err("The folder no longer exists.".to_string());
     }
     let mut child = Command::new("xdg-open")
@@ -257,24 +269,15 @@ mod tests {
 
         let (cmd_vim, name_vim) = build_editor_command("nvim", p, Some(42)).unwrap();
         assert_eq!(name_vim, "nvim");
-        let args: Vec<&str> = cmd_vim
-            .get_args()
-            .map(|a| a.to_str().unwrap())
-            .collect();
+        let args: Vec<&str> = cmd_vim.get_args().map(|a| a.to_str().unwrap()).collect();
         assert_eq!(args, vec!["+42", "--", "/etc/nginx/nginx.conf"]);
 
         let (cmd_code, _) = build_editor_command("code", p, Some(42)).unwrap();
-        let args_code: Vec<&str> = cmd_code
-            .get_args()
-            .map(|a| a.to_str().unwrap())
-            .collect();
+        let args_code: Vec<&str> = cmd_code.get_args().map(|a| a.to_str().unwrap()).collect();
         assert_eq!(args_code, vec!["--goto", "/etc/nginx/nginx.conf:42"]);
 
         let (cmd_xdg, _) = build_editor_command("xdg-open", p, Some(42)).unwrap();
-        let args_xdg: Vec<&str> = cmd_xdg
-            .get_args()
-            .map(|a| a.to_str().unwrap())
-            .collect();
+        let args_xdg: Vec<&str> = cmd_xdg.get_args().map(|a| a.to_str().unwrap()).collect();
         assert_eq!(args_xdg, vec!["/etc/nginx/nginx.conf"]);
     }
 

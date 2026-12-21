@@ -1,8 +1,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::*;
 use super::render::{draw_preview, shorten_dir, text_width};
 use super::state::{KeyOutcome, handle_key};
+use super::*;
 use crate::config::EditorConfig;
 use crate::search::filter::SortOrder;
 use crate::search::matcher::{MatchKind, MatchMode};
@@ -122,10 +122,19 @@ fn preview_scrolls_and_steps_through_matches() {
     });
     st.preview.metadata_lines = vec!["Path: x".into()];
     st.preview.body_title = "Contents".into();
-    st.show_text(TextView::load(path.as_os_str().as_bytes(), Some("root")), Some(2));
+    st.show_text(
+        TextView::load(path.as_os_str().as_bytes(), Some("root")),
+        Some(2),
+    );
     std::fs::remove_file(&path).unwrap();
     st.hits = vec![DisplayHit {
-        hit: SearchHit { source: 0, entry_idx: 0, score: 0, kind: MatchKind::Exact, value: 0 },
+        hit: SearchHit {
+            source: 0,
+            entry_idx: 0,
+            score: 0,
+            kind: MatchKind::Exact,
+            value: 0,
+        },
         content: None,
     }];
 
@@ -133,18 +142,27 @@ fn preview_scrolls_and_steps_through_matches() {
     let mut draw = |st: &mut TuiState| -> String {
         term.draw(|f| draw_preview(f, f.area(), st)).unwrap();
         let buf = term.backend().buffer();
-        buf.content().chunks(60).map(|row| row.iter().map(|c| c.symbol()).collect::<String>() + "\n").collect()
+        buf.content()
+            .chunks(60)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>() + "\n")
+            .collect()
     };
     let press = |st: &mut TuiState, code, mods| handle_key(st, KeyEvent::new(code, mods));
     let none = KeyModifiers::NONE;
 
     let screen = draw(&mut st);
-    assert!(screen.contains("Match 1 of 3 (line 2)") && screen.contains("    1 │ line 1"), "{screen}");
+    assert!(
+        screen.contains("Match 1 of 3 (line 2)") && screen.contains("    1 │ line 1"),
+        "{screen}"
+    );
 
     // Works without entering the preview; the query is not changed.
     press(&mut st, KeyCode::Char('n'), KeyModifiers::ALT);
     let screen = draw(&mut st);
-    assert!(screen.contains("Match 2 of 3 (line 60)") && screen.contains("   60 │ root 60"), "{screen}");
+    assert!(
+        screen.contains("Match 2 of 3 (line 60)") && screen.contains("   60 │ root 60"),
+        "{screen}"
+    );
 
     press(&mut st, KeyCode::F(5), none);
     assert!(st.preview_focused);
@@ -210,7 +228,11 @@ fn copy_and_update_keys_work_from_results_and_preview() {
 #[test]
 fn paths_with_control_characters_are_not_copied() {
     let mut tty = Vec::new();
-    for path in [&b"/tmp/a\nrm -rf x"[..], b"/tmp/\x1b[31m", "/tmp/\u{9b}".as_bytes()] {
+    for path in [
+        &b"/tmp/a\nrm -rf x"[..],
+        b"/tmp/\x1b[31m",
+        "/tmp/\u{9b}".as_bytes(),
+    ] {
         assert!(copy_path(path, &mut tty).starts_with("Not copied"));
     }
     assert!(tty.is_empty());

@@ -79,14 +79,20 @@ pub struct Range {
 }
 
 impl Range {
-    const ALL: Self = Self { min: i64::MIN, max: i64::MAX };
+    const ALL: Self = Self {
+        min: i64::MIN,
+        max: i64::MAX,
+    };
 
     pub fn contains(&self, value: i64) -> bool {
         (self.min..=self.max).contains(&value)
     }
 
     fn and(self, other: Self) -> Self {
-        Self { min: self.min.max(other.min), max: self.max.min(other.max) }
+        Self {
+            min: self.min.max(other.min),
+            max: self.max.min(other.max),
+        }
     }
 }
 
@@ -116,7 +122,10 @@ impl FileFilter {
     }
 
     pub fn add_changed(&mut self, value: &str) -> Result<(), String> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
         let range = parse_changed(value, now).ok_or_else(|| {
             format!(
                 "Cannot understand changed:{value}. Examples: changed:7d (the last 7 days), changed:today, \
@@ -159,8 +168,12 @@ fn parse_changed(value: &str, now: i64) -> Option<Range> {
     if value.contains("..") {
         let (from, to) = split_range(&value)?;
         // A day as the end of a range is included as a whole.
-        let min = from.map(|v| parse_period(v, now).map(|p| p.0)).map_or(Some(None), |v| v.map(Some))?;
-        let max = to.map(|v| parse_period(v, now).map(|p| p.1)).map_or(Some(None), |v| v.map(Some))?;
+        let min = from
+            .map(|v| parse_period(v, now).map(|p| p.0))
+            .map_or(Some(None), |v| v.map(Some))?;
+        let max = to
+            .map(|v| parse_period(v, now).map(|p| p.1))
+            .map_or(Some(None), |v| v.map(Some))?;
         return Some(secs(min, max));
     }
     if let Some(age) = value.strip_prefix('>') {
@@ -191,7 +204,10 @@ fn parse_period(value: &str, now: i64) -> Option<(i64, i64)> {
         }
         _ => parse_date(value)?,
     };
-    Some((local_midnight(year, month, day)?, local_midnight(year, month, day + 1)?))
+    Some((
+        local_midnight(year, month, day)?,
+        local_midnight(year, month, day + 1)?,
+    ))
 }
 
 /// An age such as `30m`, `12h`, `7d`, `2w` or `1y`, in seconds.
@@ -213,7 +229,8 @@ fn parse_date(value: &str) -> Option<(i32, i32, i32)> {
     let mut parts = value.split('-');
     let mut next = |len: usize| {
         let part = parts.next()?;
-        (part.len() == len && part.bytes().all(|b| b.is_ascii_digit())).then(|| part.parse::<i32>().ok())?
+        (part.len() == len && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse::<i32>().ok())?
     };
     let (year, month, day) = (next(4)?, next(2)?, next(2)?);
     let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
@@ -247,17 +264,28 @@ fn parse_size_range(value: &str) -> Option<Range> {
         });
     }
     if let Some(max) = value.strip_prefix('<') {
-        return Some(Range { min: 0, max: parse_size(max)?.saturating_sub(1) });
+        return Some(Range {
+            min: 0,
+            max: parse_size(max)?.saturating_sub(1),
+        });
     }
     if let Some(min) = value.strip_prefix('>') {
-        return Some(Range { min: parse_size(min)?.saturating_add(1), max: i64::MAX });
+        return Some(Range {
+            min: parse_size(min)?.saturating_add(1),
+            max: i64::MAX,
+        });
     }
-    Some(Range { min: parse_size(value)?, max: i64::MAX })
+    Some(Range {
+        min: parse_size(value)?,
+        max: i64::MAX,
+    })
 }
 
 /// A size such as `500`, `10K`, `1.5G` or `20MiB`, in units of 1024 like the sizes shown.
 fn parse_size(value: &str) -> Option<i64> {
-    let digits = value.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(value.len());
+    let digits = value
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(value.len());
     let number: f64 = value[..digits].parse().ok()?;
     let power = match value[digits..].to_ascii_lowercase().as_str() {
         "" | "b" => 0,
@@ -288,7 +316,10 @@ mod tests {
         assert_eq!(changed(">7d"), Some((i64::MIN, week_ago - 1)));
         assert_eq!(changed("..7D"), changed(">7d"));
         assert_eq!(changed("7d.."), changed("7d"));
-        assert_eq!(changed("2w..1w"), Some((week_ago - 7 * 86_400 * NS, week_ago - 1)));
+        assert_eq!(
+            changed("2w..1w"),
+            Some((week_ago - 7 * 86_400 * NS, week_ago - 1))
+        );
     }
 
     #[test]
@@ -298,9 +329,18 @@ mod tests {
             (Detail::Changed.format(min), Detail::Changed.format(max))
         };
         let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
-        assert_eq!(day("2026-12-01"), pair("2026-12-01 00:00", "2026-12-01 23:59"));
-        assert_eq!(day("2024-02-29"), pair("2024-02-29 00:00", "2024-02-29 23:59"));
-        assert_eq!(day("2026-11-30..2026-12-31"), pair("2026-11-30 00:00", "2026-12-31 23:59"));
+        assert_eq!(
+            day("2026-12-01"),
+            pair("2026-12-01 00:00", "2026-12-01 23:59")
+        );
+        assert_eq!(
+            day("2024-02-29"),
+            pair("2024-02-29 00:00", "2024-02-29 23:59")
+        );
+        assert_eq!(
+            day("2026-11-30..2026-12-31"),
+            pair("2026-11-30 00:00", "2026-12-31 23:59")
+        );
         assert_eq!(changed("2026-12-01..").unwrap().1, i64::MAX);
 
         let (today, yesterday) = (changed("today").unwrap(), changed("yesterday").unwrap());
@@ -321,14 +361,32 @@ mod tests {
 
     #[test]
     fn rejects_what_it_does_not_understand() {
-        for value in ["", "7", "d", "7x", "<", ">", "..", "<today", "2026-13-01", "2026-02-30", "2026-1-1", "7d..x", "-7d", "99999999999999999d"] {
+        for value in [
+            "",
+            "7",
+            "d",
+            "7x",
+            "<",
+            ">",
+            "..",
+            "<today",
+            "2026-13-01",
+            "2026-02-30",
+            "2026-1-1",
+            "7d..x",
+            "-7d",
+            "99999999999999999d",
+        ] {
             assert_eq!(changed(value), None, "{value}");
         }
         for value in ["", "M", "1X", "..", "1.2.3M", "-1", "<", "å"] {
             assert_eq!(parse_size_range(value), None, "{value}");
         }
         assert!(FileFilter::default().add_token("report:7d").is_none());
-        assert!(matches!(FileFilter::default().add_token("SIZE:x"), Some(Err(_))));
+        assert!(matches!(
+            FileFilter::default().add_token("SIZE:x"),
+            Some(Err(_))
+        ));
     }
 
     #[test]
@@ -336,6 +394,12 @@ mod tests {
         let mut filter = FileFilter::default();
         filter.add_size("1K").unwrap();
         filter.add_size("..2K").unwrap();
-        assert_eq!(filter.size, Some(Range { min: 1024, max: 2048 }));
+        assert_eq!(
+            filter.size,
+            Some(Range {
+                min: 1024,
+                max: 2048
+            })
+        );
     }
 }

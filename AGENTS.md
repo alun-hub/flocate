@@ -63,7 +63,7 @@ Open-source tools used by `scripts/check.sh` and CI:
 
 - `cargo check --all-targets --locked` (`RUSTFLAGS="-D warnings"`)
 - `cargo clippy --all-targets --locked -- -D warnings`
-- `cargo fmt --check` (advisory in CI until configured across the repo)
+- `cargo fmt --all -- --check`
 - `cargo test --locked` (and `--target x86_64-unknown-linux-musl` in CI)
 - `node --check` on `src/web/*.js` and syntax check of inline `<script>` tags in `src/web/index.html`
 - `python3 packaging/third-party-licenses.py --check-spec`

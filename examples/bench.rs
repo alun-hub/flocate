@@ -82,14 +82,35 @@ fn build_synthetic_index(target_entries: usize) -> (IndexFile, usize) {
 
     let mut naive_bytes = 0usize;
 
-    let d_root = b.add_dir(b"/", NO_PARENT, 1, 1, now_ns, now_ns, 0, 0).unwrap();
-    let d_etc = b.add_dir(b"/etc", d_root, 1, 2, now_ns, now_ns, 0, 0).unwrap();
-    let d_etc_ng = b.add_dir(b"/etc/nginx", d_etc, 1, 3, now_ns, now_ns, 0, 0).unwrap();
-    let d_lib = b.add_dir(b"/usr/lib64", d_root, 1, 4, now_ns, now_ns, 0, 0).unwrap();
-    let d_home = b.add_dir(b"/home/alun", d_root, 1, 5, now_ns, now_ns, 0, 0).unwrap();
-    let d_docs = b.add_dir(b"/home/alun/Documents", d_home, 1, 6, now_ns, now_ns, 0, 0).unwrap();
+    let d_root = b
+        .add_dir(b"/", NO_PARENT, 1, 1, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_etc = b
+        .add_dir(b"/etc", d_root, 1, 2, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_etc_ng = b
+        .add_dir(b"/etc/nginx", d_etc, 1, 3, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_lib = b
+        .add_dir(b"/usr/lib64", d_root, 1, 4, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_home = b
+        .add_dir(b"/home/alun", d_root, 1, 5, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_docs = b
+        .add_dir(b"/home/alun/Documents", d_home, 1, 6, now_ns, now_ns, 0, 0)
+        .unwrap();
     let d_proj = b
-        .add_dir(b"/home/alun/projects/flocate", d_home, 1, 7, now_ns, now_ns, 0, 0)
+        .add_dir(
+            b"/home/alun/projects/flocate",
+            d_home,
+            1,
+            7,
+            now_ns,
+            now_ns,
+            0,
+            0,
+        )
         .unwrap();
 
     // Plant realistic anchor files
@@ -102,7 +123,8 @@ fn build_synthetic_index(target_entries: usize) -> (IndexFile, usize) {
         (d_proj, b"Cargo.toml", TypeFlags::CONF.bits()),
     ];
     for &(did, name, flags) in anchors {
-        b.add_entry(did, NO_CHILD_DIR, name, flags, now_ns, 4096).unwrap();
+        b.add_entry(did, NO_CHILD_DIR, name, flags, now_ns, 4096)
+            .unwrap();
         naive_bytes += b.dirs[did as usize].path_len as usize + 1 + name.len() + 1;
     }
 
@@ -131,9 +153,9 @@ fn build_synthetic_index(target_entries: usize) -> (IndexFile, usize) {
         ("png", TypeFlags::MEDIA.bits()),
     ];
     let stems = [
-        "handler", "parser", "widget", "buffer", "client", "server", "schema", "driver",
-        "kernel", "socket", "stream", "worker", "helper", "module", "render", "layout",
-        "metric", "router", "filter", "walker",
+        "handler", "parser", "widget", "buffer", "client", "server", "schema", "driver", "kernel",
+        "socket", "stream", "worker", "helper", "module", "render", "layout", "metric", "router",
+        "filter", "walker",
     ];
 
     let entries_per_dir = 20usize;
@@ -150,7 +172,12 @@ fn build_synthetic_index(target_entries: usize) -> (IndexFile, usize) {
         } else {
             0
         };
-        let dir_path = format!("{prefix}_{:03}/sub_{:04}/component_{:02}", i % 97, i / 97, i % 17);
+        let dir_path = format!(
+            "{prefix}_{:03}/sub_{:04}/component_{:02}",
+            i % 97,
+            i / 97,
+            i % 17
+        );
         let dir_id = b
             .add_dir(
                 dir_path.as_bytes(),

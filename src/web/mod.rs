@@ -186,7 +186,12 @@ impl WebState {
             cfg,
             opts,
             allowed_hosts,
-            loaded: RwLock::new(LoadedIndex { set, fingerprint, number: 1, earlier: Vec::new() }),
+            loaded: RwLock::new(LoadedIndex {
+                set,
+                fingerprint,
+                number: 1,
+                earlier: Vec::new(),
+            }),
             system_watcher: Mutex::new(system_watcher),
             auth_token,
         }
@@ -219,15 +224,26 @@ impl WebState {
         params: &HashMap<String, String>,
     ) -> Result<Arc<IndexSet>, (&'static str, String)> {
         let Some(number) = params.get("index").and_then(|v| v.parse::<u64>().ok()) else {
-            return Err(("400 Bad Request", r#"{"error":"Missing or invalid index number"}"#.to_string()));
+            return Err((
+                "400 Bad Request",
+                r#"{"error":"Missing or invalid index number"}"#.to_string(),
+            ));
         };
         let loaded = self.loaded.read().unwrap();
         if loaded.number == number {
             return Ok(Arc::clone(&loaded.set));
         }
-        loaded.earlier.iter().find(|(n, _)| *n == number).map(|(_, set)| Arc::clone(set)).ok_or_else(|| {
-            ("410 Gone", r#"{"error":"The index has been updated. Search again."}"#.to_string())
-        })
+        loaded
+            .earlier
+            .iter()
+            .find(|(n, _)| *n == number)
+            .map(|(_, set)| Arc::clone(set))
+            .ok_or_else(|| {
+                (
+                    "410 Gone",
+                    r#"{"error":"The index has been updated. Search again."}"#.to_string(),
+                )
+            })
     }
 
     /// Load the user's own index if its file has changed, or anyway if `force` is set.
@@ -235,7 +251,9 @@ impl WebState {
         if self.opts.is_system {
             return;
         }
-        let changed = |loaded: &LoadedIndex| force || loaded.fingerprint != file_fingerprint(&self.cfg.db_path);
+        let changed = |loaded: &LoadedIndex| {
+            force || loaded.fingerprint != file_fingerprint(&self.cfg.db_path)
+        };
         if !changed(&self.loaded.read().unwrap()) {
             return;
         }
@@ -480,9 +498,12 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
 
     match (req.method.as_str(), req.path.as_str()) {
         // Static logos and fonts (needed on both login and main views).
-        ("GET", "/logo-full.svg") => {
-            write_response(&mut stream, "200 OK", "image/svg+xml", LOGO_FULL_SVG.as_bytes())
-        }
+        ("GET", "/logo-full.svg") => write_response(
+            &mut stream,
+            "200 OK",
+            "image/svg+xml",
+            LOGO_FULL_SVG.as_bytes(),
+        ),
         ("GET", "/logo.svg") => {
             write_response(&mut stream, "200 OK", "image/svg+xml", LOGO_SVG.as_bytes())
         }
@@ -527,14 +548,24 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
                     LOGIN_HTML.as_bytes(),
                 );
             }
-            write_response(&mut stream, "200 OK", "text/html; charset=utf-8", index_html().as_bytes())
+            write_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                index_html().as_bytes(),
+            )
         }
         ("GET", "/api/stats") => {
             if !state.is_authenticated(&req) {
                 return write_unauthorized_json(&mut stream);
             }
             let body = handle_api_stats(state);
-            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes())
+            write_response(
+                &mut stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                body.as_bytes(),
+            )
         }
         ("GET", "/api/search") => {
             if !state.is_authenticated(&req) {
@@ -542,7 +573,12 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
             }
             let params = parse_query_params(&req.query);
             let body = handle_api_search(state, &params);
-            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", body.as_bytes())
+            write_response(
+                &mut stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                body.as_bytes(),
+            )
         }
         ("GET", "/api/preview") => {
             if !state.is_authenticated(&req) {
@@ -550,14 +586,24 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
             }
             let params = parse_query_params(&req.query);
             let (status, body) = handle_api_preview(state, &params);
-            write_response(&mut stream, status, "application/json; charset=utf-8", body.as_bytes())
+            write_response(
+                &mut stream,
+                status,
+                "application/json; charset=utf-8",
+                body.as_bytes(),
+            )
         }
         ("GET", "/api/usage") => {
             if !state.is_authenticated(&req) {
                 return write_unauthorized_json(&mut stream);
             }
             let (status, body) = handle_api_usage(state, &req.query);
-            write_response(&mut stream, status, "application/json; charset=utf-8", body.as_bytes())
+            write_response(
+                &mut stream,
+                status,
+                "application/json; charset=utf-8",
+                body.as_bytes(),
+            )
         }
         ("POST", "/api/open") => {
             if !state.is_authenticated(&req) {
@@ -576,7 +622,12 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
                 );
             }
             let (status, body) = handle_api_open(state, &req.query);
-            write_response(&mut stream, status, "application/json; charset=utf-8", body.as_bytes())
+            write_response(
+                &mut stream,
+                status,
+                "application/json; charset=utf-8",
+                body.as_bytes(),
+            )
         }
         ("POST", "/api/reindex") => {
             if !state.is_authenticated(&req) {
@@ -596,7 +647,12 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
                 );
             }
             let (status, body) = handle_api_reindex(state);
-            write_response(&mut stream, status, "application/json; charset=utf-8", body.as_bytes())
+            write_response(
+                &mut stream,
+                status,
+                "application/json; charset=utf-8",
+                body.as_bytes(),
+            )
         }
         _ => write_response(
             &mut stream,
@@ -606,7 +662,6 @@ fn handle_connection(mut stream: TcpStream, state: &WebState) -> std::io::Result
         ),
     }
 }
-
 
 #[cfg(test)]
 mod tests;

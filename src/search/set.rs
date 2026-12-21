@@ -108,7 +108,11 @@ impl IndexSet {
 
     /// Resolve `hit` and write its full path to `path`. Does not check visibility: only use it for
     /// hits that a [`HitVerifier`] has accepted.
-    pub fn resolve(&self, hit: &SearchHit, path: &mut Vec<u8>) -> Option<(&IndexFile, &EntryRecord)> {
+    pub fn resolve(
+        &self,
+        hit: &SearchHit,
+        path: &mut Vec<u8>,
+    ) -> Option<(&IndexFile, &EntryRecord)> {
         let (index, entry) = self.entry(hit.source, hit.entry_idx)?;
         index.full_path_into(entry, path)?;
         Some((index, entry))
@@ -129,7 +133,9 @@ impl IndexSet {
     }
 
     fn is_below_own_root(&self, dir_path: &[u8]) -> bool {
-        self.own_roots.iter().any(|root| path_is_under(dir_path, root))
+        self.own_roots
+            .iter()
+            .any(|root| path_is_under(dir_path, root))
     }
 
     pub fn counts(&self) -> SetCounts {
@@ -164,7 +170,11 @@ impl IndexSet {
     }
 
     pub fn file_bytes(&self) -> u64 {
-        [&self.own, &self.shared].into_iter().flatten().map(|i| i.header().file_len).sum()
+        [&self.own, &self.shared]
+            .into_iter()
+            .flatten()
+            .map(|i| i.header().file_len)
+            .sum()
     }
 
     /// Which indexes are searched, e.g. `personal + system index`.
@@ -238,7 +248,10 @@ impl IndexSet {
             result.shared = hits;
         }
         // Only now, so that an entry of the own index hides its older copy whether it matches or not.
-        for (index, hits) in [(&self.own, &mut result.own), (&self.shared, &mut result.shared)] {
+        for (index, hits) in [
+            (&self.own, &mut result.own),
+            (&self.shared, &mut result.shared),
+        ] {
             if let Some(index) = index {
                 apply_file_filter(index, hits, query, cancel)?;
             }
@@ -281,9 +294,10 @@ impl IndexSet {
         rank_hits(&mut found.shared, None, query.sort);
         let mut hits = Vec::new();
         let mut stats = ContentSearchStats::default();
-        for (index, candidates, enforce_visibility) in
-            [(&self.own, found.own, false), (&self.shared, found.shared, true)]
-        {
+        for (index, candidates, enforce_visibility) in [
+            (&self.own, found.own, false),
+            (&self.shared, found.shared, true),
+        ] {
             let Some(index) = index else { continue };
             let (part, part_stats) = search_content_in(
                 index,
@@ -343,7 +357,11 @@ fn apply_file_filter(
                 };
                 let (changed, bytes) = found.unwrap_or((entry.mtime_ns, entry.size));
                 let is_dir = TypeFlags(entry.type_flags).contains(TypeFlags::DIR);
-                let size = if is_dir { -1 } else { i64::try_from(bytes).unwrap_or(i64::MAX) };
+                let size = if is_dir {
+                    -1
+                } else {
+                    i64::try_from(bytes).unwrap_or(i64::MAX)
+                };
                 if query.filter.changed.is_some_and(|r| !r.contains(changed))
                     || query.filter.size.is_some_and(|r| !r.contains(size))
                 {
@@ -434,7 +452,8 @@ mod tests {
     impl Tree {
         /// `sys/home/me` is indexed by the own index, all of `sys` by the shared one.
         fn new(name: &str) -> Self {
-            let base = std::env::temp_dir().join(format!("flocate-set-{name}-{}", std::process::id()));
+            let base =
+                std::env::temp_dir().join(format!("flocate-set-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&base);
             fs::create_dir_all(&base).unwrap();
             fs::set_permissions(&base, Permissions::from_mode(0o700)).unwrap();
@@ -527,10 +546,18 @@ mod tests {
         tree.write("sys/home/me/zebra.d/x", "");
         let age = |rel: &str, days: u64| {
             let at = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
-            fs::File::options().append(true).open(tree.base.join(rel)).unwrap().set_modified(at).unwrap();
+            fs::File::options()
+                .append(true)
+                .open(tree.base.join(rel))
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
         };
-        let (etc, home, other) =
-            ("sys/etc/zebra.conf", "sys/home/me/zebra.txt", "sys/home/other/zebra-secret.txt");
+        let (etc, home, other) = (
+            "sys/etc/zebra.conf",
+            "sys/home/me/zebra.txt",
+            "sys/home/other/zebra-secret.txt",
+        );
         for rel in [etc, home, other] {
             age(rel, 100);
         }
@@ -543,9 +570,18 @@ mod tests {
         age(etc, 1);
         age(home, 3);
 
-        assert_eq!(tree.paths(&set, "zebra.conf changed:2d"), (vec![etc.to_string()], 1));
-        assert_eq!(tree.paths(&set, "zebra changed:..50d"), (vec![other.to_string()], 1));
-        assert_eq!(tree.paths(&set, "zebra size:5K"), (vec![etc.to_string()], 1));
+        assert_eq!(
+            tree.paths(&set, "zebra.conf changed:2d"),
+            (vec![etc.to_string()], 1)
+        );
+        assert_eq!(
+            tree.paths(&set, "zebra changed:..50d"),
+            (vec![other.to_string()], 1)
+        );
+        assert_eq!(
+            tree.paths(&set, "zebra size:5K"),
+            (vec![etc.to_string()], 1)
+        );
         // The directory zebra.d has no size.
         assert_eq!(tree.paths(&set, "zebra size:0").1, 3);
 
@@ -554,8 +590,9 @@ mod tests {
             query.sort = sort;
             let ctx = SearchContext::current();
             let hits: Vec<SearchHit> = if query.content_query.is_some() {
-                let (found, _) =
-                    set.search_content(&query, &ctx, None, limit, DEFAULT_MAX_GREP_FILE_SIZE).unwrap();
+                let (found, _) = set
+                    .search_content(&query, &ctx, None, limit, DEFAULT_MAX_GREP_FILE_SIZE)
+                    .unwrap();
                 found.iter().map(|h| h.hit).collect()
             } else {
                 set.search(&query, &ctx, None, limit).unwrap().0
@@ -564,15 +601,28 @@ mod tests {
                 .map(|h| {
                     let mut p = Vec::new();
                     set.resolve(h, &mut p).unwrap();
-                    String::from_utf8(p).unwrap().strip_prefix(tree.base.to_str().unwrap()).unwrap()[1..].to_string()
+                    String::from_utf8(p)
+                        .unwrap()
+                        .strip_prefix(tree.base.to_str().unwrap())
+                        .unwrap()[1..]
+                        .to_string()
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(ordered("zebra @doc", SortOrder::Changed, None), [home, other]);
+        assert_eq!(
+            ordered("zebra @doc", SortOrder::Changed, None),
+            [home, other]
+        );
         assert_eq!(ordered("zebra size:0", SortOrder::Size, Some(1)), [etc]);
-        assert_eq!(ordered("zebra /needle", SortOrder::Changed, None), [etc, home, other]);
+        assert_eq!(
+            ordered("zebra /needle", SortOrder::Changed, None),
+            [etc, home, other]
+        );
         assert_eq!(ordered("zebra /needle", SortOrder::Changed, Some(1)), [etc]);
-        assert_eq!(ordered("zebra", SortOrder::Size, None).last().unwrap(), "sys/home/me/zebra.d");
+        assert_eq!(
+            ordered("zebra", SortOrder::Size, None).last().unwrap(),
+            "sys/home/me/zebra.d"
+        );
     }
 
     #[test]
@@ -585,7 +635,9 @@ mod tests {
             Some(t.index("shared.floc", "sys")),
         );
         let ctx = SearchContext::current();
-        let (hits, total) = set.search(&Query::parse_str("report"), &ctx, None, Some(1)).unwrap();
+        let (hits, total) = set
+            .search(&Query::parse_str("report"), &ctx, None, Some(1))
+            .unwrap();
         assert_eq!((hits.len(), total), (1, 2));
         assert_eq!(hits[0].source, SOURCE_SHARED, "exact match must win");
     }
@@ -613,12 +665,19 @@ mod tests {
                 i64::MAX / 4,
                 1,
             );
-            b.add_dir(b"/", crate::index::format::NO_PARENT, 1, 1, 0, 0, 0, 0).unwrap();
+            b.add_dir(b"/", crate::index::format::NO_PARENT, 1, 1, 0, 0, 0, 0)
+                .unwrap();
             let own = Arc::new(IndexFile::from_bytes(b.serialize().unwrap()).unwrap());
             IndexSet::new(Some(own), set.shared.clone()).counts()
         };
-        assert_eq!(count_with_root("sys/home/other"), count_with_root("sys/home/missing"));
-        assert_ne!(count_with_root("sys/etc"), count_with_root("sys/home/missing"));
+        assert_eq!(
+            count_with_root("sys/home/other"),
+            count_with_root("sys/home/missing")
+        );
+        assert_ne!(
+            count_with_root("sys/etc"),
+            count_with_root("sys/home/missing")
+        );
 
         // `no_check` must not disable the visibility check.
         let shared = set.index(SOURCE_SHARED).unwrap();
@@ -629,7 +688,11 @@ mod tests {
             .unwrap() as u32;
         let mut path = Vec::new();
         let mut verifier = HitVerifier::new(&set, true);
-        assert!(verifier.verify_id(SOURCE_SHARED, secret, &mut path).is_none());
+        assert!(
+            verifier
+                .verify_id(SOURCE_SHARED, secret, &mut path)
+                .is_none()
+        );
 
         let (hits, stats) = set
             .search_content(
@@ -650,9 +713,12 @@ mod tests {
     fn stale_own_index_does_not_hide_newer_system_entries() {
         let build = |created_at, root: &[u8], names: &[&[u8]]| {
             let mut b = IndexBuilder::new(vec![root.to_vec()], created_at, 1);
-            let d = b.add_dir(root, crate::index::format::NO_PARENT, 1, 1, 0, 0, 0, 0).unwrap();
+            let d = b
+                .add_dir(root, crate::index::format::NO_PARENT, 1, 1, 0, 0, 0, 0)
+                .unwrap();
             for n in names {
-                b.add_entry(d, crate::index::format::NO_CHILD_DIR, n, 0, 0, 0).unwrap();
+                b.add_entry(d, crate::index::format::NO_CHILD_DIR, n, 0, 0, 0)
+                    .unwrap();
             }
             Arc::new(IndexFile::from_bytes(b.serialize().unwrap()).unwrap())
         };
@@ -663,9 +729,14 @@ mod tests {
                 Some(build(10 * day - own_age, b"/", &[b"zebra-a", b"zebra-b"])),
                 Some(build(10 * day, b"/", &[b"zebra-b", b"zebra-c"])),
             );
-            set.search(&Query::parse_str("zebra"), &SearchContext::current(), None, None)
-                .unwrap()
-                .1
+            set.search(
+                &Query::parse_str("zebra"),
+                &SearchContext::current(),
+                None,
+                None,
+            )
+            .unwrap()
+            .1
         };
         assert_eq!(total(day), 2, "fresh: own index alone covers its roots");
         assert_eq!(total(day + 1), 3, "stale: union of both without duplicates");

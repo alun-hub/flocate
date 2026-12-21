@@ -1,10 +1,10 @@
-use std::sync::Arc;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use flocate::classify::TypeFlags;
@@ -12,9 +12,9 @@ use flocate::config::RuntimeConfig;
 use flocate::index::format::{IndexBuilder, IndexFile, NO_CHILD_DIR, NO_PARENT};
 use flocate::index::walker::build_full_index;
 use flocate::output::{OutputOptions, write_hits};
-use flocate::search::set::IndexSet;
 use flocate::search::query::Query;
 use flocate::search::ranker::{SearchContext, search_index};
+use flocate::search::set::IndexSet;
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -54,31 +54,88 @@ fn build_ranking_fixture() -> IndexFile {
     let now_ns = 1_760_000_000i64 * 1_000_000_000;
     let mut b = IndexBuilder::new(vec![b"/".to_vec()], 1_760_000_000, 1);
 
-    let d_root = b.add_dir(b"/", NO_PARENT, 1, 1, now_ns, now_ns, 0, 0).unwrap();
-    let d_etc = b.add_dir(b"/etc", d_root, 1, 2, now_ns, now_ns, 0, 0).unwrap();
-    let d_etc_nginx = b.add_dir(b"/etc/nginx", d_etc, 1, 3, now_ns, now_ns, 0, 0).unwrap();
-    let d_etc_systemd = b.add_dir(b"/etc/systemd", d_etc, 1, 4, now_ns, now_ns, 0, 0).unwrap();
-    let d_usr_lib = b.add_dir(b"/usr/lib64", d_root, 1, 5, now_ns, now_ns, 0, 0).unwrap();
-    let d_home = b.add_dir(b"/home/alun", d_root, 1, 6, now_ns, now_ns, 0, 0).unwrap();
-    let d_docs = b.add_dir(b"/home/alun/docs", d_home, 1, 7, now_ns, now_ns, 0, 0).unwrap();
-    let d_proj = b.add_dir(b"/home/alun/proj", d_home, 1, 8, now_ns, now_ns, 0, 0).unwrap();
-    let d_git = b.add_dir(b"/home/alun/proj/.git", d_proj, 1, 9, now_ns, now_ns, 3, 0).unwrap();
+    let d_root = b
+        .add_dir(b"/", NO_PARENT, 1, 1, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_etc = b
+        .add_dir(b"/etc", d_root, 1, 2, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_etc_nginx = b
+        .add_dir(b"/etc/nginx", d_etc, 1, 3, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_etc_systemd = b
+        .add_dir(b"/etc/systemd", d_etc, 1, 4, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_usr_lib = b
+        .add_dir(b"/usr/lib64", d_root, 1, 5, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_home = b
+        .add_dir(b"/home/alun", d_root, 1, 6, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_docs = b
+        .add_dir(b"/home/alun/docs", d_home, 1, 7, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_proj = b
+        .add_dir(b"/home/alun/proj", d_home, 1, 8, now_ns, now_ns, 0, 0)
+        .unwrap();
+    let d_git = b
+        .add_dir(b"/home/alun/proj/.git", d_proj, 1, 9, now_ns, now_ns, 3, 0)
+        .unwrap();
     let d_nm = b
-        .add_dir(b"/home/alun/proj/node_modules", d_proj, 1, 10, now_ns, now_ns, 3, 0)
+        .add_dir(
+            b"/home/alun/proj/node_modules",
+            d_proj,
+            1,
+            10,
+            now_ns,
+            now_ns,
+            3,
+            0,
+        )
         .unwrap();
     let d_nm_ng = b
-        .add_dir(b"/home/alun/proj/node_modules/nginx", d_nm, 1, 11, now_ns, now_ns, 3, 0)
+        .add_dir(
+            b"/home/alun/proj/node_modules/nginx",
+            d_nm,
+            1,
+            11,
+            now_ns,
+            now_ns,
+            3,
+            0,
+        )
         .unwrap();
 
     // Directory entries themselves
-    b.add_entry(d_etc, d_etc_nginx, b"nginx", TypeFlags::DIR.bits(), now_ns, 4096)
-        .unwrap();
-    b.add_entry(d_etc, d_etc_systemd, b"systemd", TypeFlags::DIR.bits(), now_ns, 4096)
-        .unwrap();
+    b.add_entry(
+        d_etc,
+        d_etc_nginx,
+        b"nginx",
+        TypeFlags::DIR.bits(),
+        now_ns,
+        4096,
+    )
+    .unwrap();
+    b.add_entry(
+        d_etc,
+        d_etc_systemd,
+        b"systemd",
+        TypeFlags::DIR.bits(),
+        now_ns,
+        4096,
+    )
+    .unwrap();
 
     // Clean config files
-    b.add_entry(d_etc_nginx, NO_CHILD_DIR, b"nginx.conf", TypeFlags::CONF.bits(), now_ns, 1024)
-        .unwrap();
+    b.add_entry(
+        d_etc_nginx,
+        NO_CHILD_DIR,
+        b"nginx.conf",
+        TypeFlags::CONF.bits(),
+        now_ns,
+        1024,
+    )
+    .unwrap();
     b.add_entry(
         d_etc_nginx,
         NO_CHILD_DIR,
@@ -97,26 +154,75 @@ fn build_ranking_fixture() -> IndexFile {
         1024,
     )
     .unwrap();
-    b.add_entry(d_etc_systemd, NO_CHILD_DIR, b"foo.service", TypeFlags::CONF.bits(), now_ns, 512)
-        .unwrap();
+    b.add_entry(
+        d_etc_systemd,
+        NO_CHILD_DIR,
+        b"foo.service",
+        TypeFlags::CONF.bits(),
+        now_ns,
+        512,
+    )
+    .unwrap();
 
     // Noisy duplicates of nginx.conf (must rank BELOW /etc/nginx/nginx.conf!)
-    b.add_entry(d_git, NO_CHILD_DIR, b"nginx.conf", TypeFlags::CONF.bits(), now_ns, 1024)
-        .unwrap();
-    b.add_entry(d_nm_ng, NO_CHILD_DIR, b"nginx.conf", TypeFlags::CONF.bits(), now_ns, 1024)
-        .unwrap();
+    b.add_entry(
+        d_git,
+        NO_CHILD_DIR,
+        b"nginx.conf",
+        TypeFlags::CONF.bits(),
+        now_ns,
+        1024,
+    )
+    .unwrap();
+    b.add_entry(
+        d_nm_ng,
+        NO_CHILD_DIR,
+        b"nginx.conf",
+        TypeFlags::CONF.bits(),
+        now_ns,
+        1024,
+    )
+    .unwrap();
 
     // Libraries & SSL files
-    b.add_entry(d_usr_lib, NO_CHILD_DIR, b"libssl.so.3", TypeFlags::LIB.bits(), now_ns, 900_000)
-        .unwrap();
-    b.add_entry(d_etc, NO_CHILD_DIR, b"ssl.conf", TypeFlags::CONF.bits(), now_ns, 512)
-        .unwrap();
-    b.add_entry(d_docs, NO_CHILD_DIR, b"ssl_notes.md", TypeFlags::DOC.bits(), now_ns, 256)
-        .unwrap();
+    b.add_entry(
+        d_usr_lib,
+        NO_CHILD_DIR,
+        b"libssl.so.3",
+        TypeFlags::LIB.bits(),
+        now_ns,
+        900_000,
+    )
+    .unwrap();
+    b.add_entry(
+        d_etc,
+        NO_CHILD_DIR,
+        b"ssl.conf",
+        TypeFlags::CONF.bits(),
+        now_ns,
+        512,
+    )
+    .unwrap();
+    b.add_entry(
+        d_docs,
+        NO_CHILD_DIR,
+        b"ssl_notes.md",
+        TypeFlags::DOC.bits(),
+        now_ns,
+        256,
+    )
+    .unwrap();
 
     // Spaces, mixed case, docs, code
-    b.add_entry(d_docs, NO_CHILD_DIR, b"Min Fil.pdf", TypeFlags::DOC.bits(), now_ns, 12_000)
-        .unwrap();
+    b.add_entry(
+        d_docs,
+        NO_CHILD_DIR,
+        b"Min Fil.pdf",
+        TypeFlags::DOC.bits(),
+        now_ns,
+        12_000,
+    )
+    .unwrap();
     b.add_entry(
         d_docs,
         NO_CHILD_DIR,
@@ -135,8 +241,15 @@ fn build_ranking_fixture() -> IndexFile {
         2_048,
     )
     .unwrap();
-    b.add_entry(d_proj, NO_CHILD_DIR, b"README.md", TypeFlags::DOC.bits(), now_ns, 1_024)
-        .unwrap();
+    b.add_entry(
+        d_proj,
+        NO_CHILD_DIR,
+        b"README.md",
+        TypeFlags::DOC.bits(),
+        now_ns,
+        1_024,
+    )
+    .unwrap();
 
     let bytes = b.serialize().unwrap();
     IndexFile::from_bytes(bytes).unwrap()
@@ -178,10 +291,22 @@ fn ranking_facit_golden_queries() {
     assert_eq!(res_conf[0], "/etc/nginx/nginx.conf", "got: {res_conf:?}");
     // Noisy copies are still indexed, just ranked lower!
     assert!(res.iter().any(|p| p.contains(".git/nginx.conf")));
-    assert!(res.iter().any(|p| p.contains("node_modules/nginx/nginx.conf")));
-    let pos_clean = res.iter().position(|p| p == "/etc/nginx/nginx.conf").unwrap();
-    let pos_git = res.iter().position(|p| p.contains(".git/nginx.conf")).unwrap();
-    let pos_nm = res.iter().position(|p| p.contains("node_modules/nginx/nginx.conf")).unwrap();
+    assert!(
+        res.iter()
+            .any(|p| p.contains("node_modules/nginx/nginx.conf"))
+    );
+    let pos_clean = res
+        .iter()
+        .position(|p| p == "/etc/nginx/nginx.conf")
+        .unwrap();
+    let pos_git = res
+        .iter()
+        .position(|p| p.contains(".git/nginx.conf"))
+        .unwrap();
+    let pos_nm = res
+        .iter()
+        .position(|p| p.contains("node_modules/nginx/nginx.conf"))
+        .unwrap();
     assert!(pos_clean < pos_git && pos_clean < pos_nm);
 
     // 2. Multi-term across dir + filename with typo: `etc ngnix conf`
@@ -229,9 +354,12 @@ fn ranking_facit_golden_queries() {
 fn central_system_files_rank_above_similar_names_elsewhere() {
     let now_ns = 1_760_000_000i64 * 1_000_000_000;
     let mut b = IndexBuilder::new(vec![b"/".to_vec()], 1_760_000_000, 1);
-    let root = b.add_dir(b"/", NO_PARENT, 1, 1, now_ns, now_ns, 0, 0).unwrap();
+    let root = b
+        .add_dir(b"/", NO_PARENT, 1, 1, now_ns, now_ns, 0, 0)
+        .unwrap();
     let dir = |b: &mut IndexBuilder, path: &str, inode| {
-        b.add_dir(path.as_bytes(), root, 1, inode, now_ns, now_ns, 0, 0).unwrap()
+        b.add_dir(path.as_bytes(), root, 1, inode, now_ns, now_ns, 0, 0)
+            .unwrap()
     };
     let etc = dir(&mut b, "/etc", 2);
     let bin = dir(&mut b, "/usr/bin", 3);
@@ -253,19 +381,37 @@ fn central_system_files_rank_above_similar_names_elsewhere() {
         (src, "host.c"),
         (src, "host-port.c"),
     ] {
-        b.add_entry(d, NO_CHILD_DIR, name.as_bytes(), TypeFlags::NONE.bits(), now_ns, 10).unwrap();
+        b.add_entry(
+            d,
+            NO_CHILD_DIR,
+            name.as_bytes(),
+            TypeFlags::NONE.bits(),
+            now_ns,
+            10,
+        )
+        .unwrap();
     }
     let idx = IndexFile::from_bytes(b.serialize().unwrap()).unwrap();
 
     // Files named exactly `sudo` first, then `/etc/sudoers` before all other names starting with `sudo`.
     let res = top_paths(&idx, "sudo", None);
     assert_eq!(res[2], "/etc/sudoers", "got: {res:?}");
-    assert!(res[..2].iter().all(|p| p.ends_with("/sudo")), "got: {res:?}");
+    assert!(
+        res[..2].iter().all(|p| p.ends_with("/sudo")),
+        "got: {res:?}"
+    );
     assert_eq!(top_paths(&idx, "host", None)[0], "/etc/hosts");
     assert_eq!(top_paths(&idx, "hosts", None)[0], "/etc/hosts");
     // A weaker match in /etc does not beat better ones elsewhere.
     let res = top_paths(&idx, "report", None);
-    assert_eq!(res, ["/home/alun/report", "/home/alun/report-2026.txt", "/etc/my_report_old"]);
+    assert_eq!(
+        res,
+        [
+            "/home/alun/report",
+            "/home/alun/report-2026.txt",
+            "/etc/my_report_old"
+        ]
+    );
 }
 
 #[test]

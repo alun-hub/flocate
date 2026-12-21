@@ -178,7 +178,9 @@ impl IndexBuilder {
         let dir_id = u32::try_from(self.dirs.len())
             .map_err(|_| IndexError::Overflow("directory count exceeds u32".into()))?;
         if dir_id == NO_PARENT {
-            return Err(IndexError::Overflow("directory count exceeds u32::MAX - 1".into()));
+            return Err(IndexError::Overflow(
+                "directory count exceeds u32::MAX - 1".into(),
+            ));
         }
         let path_len = u16::try_from(path.len())
             .map_err(|_| IndexError::Overflow("directory path exceeds u16".into()))?;
@@ -232,9 +234,9 @@ impl IndexBuilder {
             .map_err(|_| IndexError::Overflow("filename exceeds u16".into()))?;
         let offset = u32::try_from(self.entry_arena.len())
             .map_err(|_| IndexError::Overflow("entry_arena exceeds u32 (4 GiB)".into()))?;
-        offset
-            .checked_add(name_len as u32)
-            .ok_or_else(|| IndexError::Overflow("entry_arena offset + length exceeds u32".into()))?;
+        offset.checked_add(name_len as u32).ok_or_else(|| {
+            IndexError::Overflow("entry_arena offset + length exceeds u32".into())
+        })?;
 
         self.entry_arena.extend_from_slice(name);
         self.entries.push(EntryRecord {
@@ -475,21 +477,60 @@ impl IndexFile {
         }
 
         let header_end = size_of::<Header>() as u64;
-        validate_section("roots", header.roots_offset, header.roots_len, header_end, actual_len, false)?;
+        validate_section(
+            "roots",
+            header.roots_offset,
+            header.roots_len,
+            header_end,
+            actual_len,
+            false,
+        )?;
         if (header.root_count as u64).saturating_mul(4) > header.roots_len {
-            return Err(IndexError::Corrupt("root_count exceeds roots section size".into()));
+            return Err(IndexError::Corrupt(
+                "root_count exceeds roots section size".into(),
+            ));
         }
-        validate_section("dir_table", header.dir_table_offset, header.dir_table_len, header_end, actual_len, true)?;
-        validate_section("dir_arena", header.dir_arena_offset, header.dir_arena_len, header_end, actual_len, false)?;
-        validate_section("entry_table", header.entry_table_offset, header.entry_table_len, header_end, actual_len, true)?;
-        validate_section("entry_arena", header.entry_arena_offset, header.entry_arena_len, header_end, actual_len, false)?;
+        validate_section(
+            "dir_table",
+            header.dir_table_offset,
+            header.dir_table_len,
+            header_end,
+            actual_len,
+            true,
+        )?;
+        validate_section(
+            "dir_arena",
+            header.dir_arena_offset,
+            header.dir_arena_len,
+            header_end,
+            actual_len,
+            false,
+        )?;
+        validate_section(
+            "entry_table",
+            header.entry_table_offset,
+            header.entry_table_len,
+            header_end,
+            actual_len,
+            true,
+        )?;
+        validate_section(
+            "entry_arena",
+            header.entry_arena_offset,
+            header.entry_arena_len,
+            header_end,
+            actual_len,
+            false,
+        )?;
 
         let expected_dir_bytes = header
             .dir_count
             .checked_mul(size_of::<DirRecord>() as u64)
             .ok_or_else(|| IndexError::Corrupt("dir_count overflow".into()))?;
         if header.dir_table_len != expected_dir_bytes {
-            return Err(IndexError::Corrupt("dir_table_len does not match dir_count".into()));
+            return Err(IndexError::Corrupt(
+                "dir_table_len does not match dir_count".into(),
+            ));
         }
 
         let expected_entry_bytes = header
@@ -497,13 +538,17 @@ impl IndexFile {
             .checked_mul(size_of::<EntryRecord>() as u64)
             .ok_or_else(|| IndexError::Corrupt("entry_count overflow".into()))?;
         if header.entry_table_len != expected_entry_bytes {
-            return Err(IndexError::Corrupt("entry_table_len does not match entry_count".into()));
+            return Err(IndexError::Corrupt(
+                "entry_table_len does not match entry_count".into(),
+            ));
         }
 
         // Verify pointer alignment of backing buffer for zero-copy slice casts.
         let base_ptr = data.as_ptr() as usize;
-        if !(base_ptr + header.dir_table_offset as usize).is_multiple_of(std::mem::align_of::<DirRecord>())
-            || !(base_ptr + header.entry_table_offset as usize).is_multiple_of(std::mem::align_of::<EntryRecord>())
+        if !(base_ptr + header.dir_table_offset as usize)
+            .is_multiple_of(std::mem::align_of::<DirRecord>())
+            || !(base_ptr + header.entry_table_offset as usize)
+                .is_multiple_of(std::mem::align_of::<EntryRecord>())
         {
             return Err(IndexError::Corrupt("tables are not 8-byte aligned".into()));
         }
@@ -563,9 +608,14 @@ impl IndexFile {
         let arena = self.dir_arena();
         let path_of = |rec: &DirRecord| {
             let start = rec.path_offset as usize;
-            arena.get(start..start.saturating_add(rec.path_len as usize)).unwrap_or(b"")
+            arena
+                .get(start..start.saturating_add(rec.path_len as usize))
+                .unwrap_or(b"")
         };
-        self.dirs().binary_search_by(|rec| path_of(rec).cmp(path)).ok().map(|d| d as u32)
+        self.dirs()
+            .binary_search_by(|rec| path_of(rec).cmp(path))
+            .ok()
+            .map(|d| d as u32)
     }
 
     /// The numbers of the entries in a directory. Entries are ordered by directory.
@@ -626,16 +676,22 @@ fn validate_section(
     require_align8: bool,
 ) -> Result<(), IndexError> {
     if offset < min_offset {
-        return Err(IndexError::Corrupt(format!("section {name} overlaps header")));
+        return Err(IndexError::Corrupt(format!(
+            "section {name} overlaps header"
+        )));
     }
     if require_align8 && !offset.is_multiple_of(8) {
-        return Err(IndexError::Corrupt(format!("section {name} is not 8-byte aligned")));
+        return Err(IndexError::Corrupt(format!(
+            "section {name} is not 8-byte aligned"
+        )));
     }
     let end = offset
         .checked_add(len)
         .ok_or_else(|| IndexError::Corrupt(format!("section {name} overflow")))?;
     if end > file_len {
-        return Err(IndexError::Corrupt(format!("section {name} extends past end of file")));
+        return Err(IndexError::Corrupt(format!(
+            "section {name} extends past end of file"
+        )));
     }
     Ok(())
 }
@@ -647,13 +703,19 @@ pub(crate) fn ensure_safe_parent_dir(parent: &Path) -> io::Result<()> {
     let raw = parent.as_os_str().as_bytes();
     let in_tmp = raw.starts_with(b"/tmp/");
     if in_tmp {
-        DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
         let meta = fs::symlink_metadata(parent)?;
         let euid = unsafe { libc::geteuid() };
         let egid = unsafe { libc::getegid() };
         let world_writable = (meta.mode() & 0o002) != 0;
         let other_group_writable = meta.gid() != egid && (meta.mode() & 0o020) != 0;
-        if !meta.file_type().is_dir() || meta.uid() != euid || world_writable || other_group_writable
+        if !meta.file_type().is_dir()
+            || meta.uid() != euid
+            || world_writable
+            || other_group_writable
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -702,7 +764,8 @@ mod tests {
 
     #[test]
     fn round_trip_including_non_utf8_names() {
-        let mut builder = IndexBuilder::new(vec![b"/home/test".to_vec()], 1_700_000_000, 0xdeadbeef);
+        let mut builder =
+            IndexBuilder::new(vec![b"/home/test".to_vec()], 1_700_000_000, 0xdeadbeef);
         let d0 = builder
             .add_dir(b"/home/test", NO_PARENT, 1, 100, 123, 123, 0, 0)
             .unwrap();
@@ -742,7 +805,10 @@ mod tests {
         builder.add_dir(b"/", NO_PARENT, 1, 1, 0, 0, 0, 0).unwrap();
         let mut bytes = builder.serialize().unwrap();
         bytes[0] = b'X';
-        assert!(matches!(IndexFile::from_bytes(bytes), Err(IndexError::Corrupt(_))));
+        assert!(matches!(
+            IndexFile::from_bytes(bytes),
+            Err(IndexError::Corrupt(_))
+        ));
 
         // Unsupported version
         let mut bytes = builder.serialize().unwrap();
@@ -755,12 +821,18 @@ mod tests {
         // Truncated body (file_len mismatch)
         let mut bytes = builder.serialize().unwrap();
         bytes.pop();
-        assert!(matches!(IndexFile::from_bytes(bytes), Err(IndexError::Corrupt(_))));
+        assert!(matches!(
+            IndexFile::from_bytes(bytes),
+            Err(IndexError::Corrupt(_))
+        ));
 
         // Forged huge root_count must be rejected cleanly before allocation
         let mut bytes = builder.serialize().unwrap();
         bytes[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(matches!(IndexFile::from_bytes(bytes), Err(IndexError::Corrupt(_))));
+        assert!(matches!(
+            IndexFile::from_bytes(bytes),
+            Err(IndexError::Corrupt(_))
+        ));
     }
 
     #[test]

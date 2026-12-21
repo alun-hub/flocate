@@ -55,8 +55,9 @@ pub fn write_hits<W: Write>(
                 .get(entry.dir_id as usize)
                 .map(|d| d.noise_level)
                 .unwrap_or(0);
-            write_detail(&mut out, query, hit)
-                .and_then(|()| write_colored_row(&mut out, entry, dir_path, name, noise, &query.terms))
+            write_detail(&mut out, query, hit).and_then(|()| {
+                write_colored_row(&mut out, entry, dir_path, name, noise, &query.terms)
+            })
         } else {
             write_raw_row(&mut out, &full_path, opts.print0)
         };
@@ -105,7 +106,8 @@ pub fn write_content_hits<W: Write>(
 
         // If the file was changed or removed since it was searched, the first match is all there is.
         let text = if opts.all_matches {
-            TextView::load(&full_path, query.content_query.as_deref()).filter(|t| !t.matches.is_empty())
+            TextView::load(&full_path, query.content_query.as_deref())
+                .filter(|t| !t.matches.is_empty())
         } else {
             None
         };
@@ -134,7 +136,12 @@ pub fn write_content_hits<W: Write>(
             };
             match &text {
                 Some(text) => text.matches.iter().try_for_each(|&i| {
-                    let snippet: String = text.line(i).trim_start().chars().take(MAX_SNIPPET_CHARS).collect();
+                    let snippet: String = text
+                        .line(i)
+                        .trim_start()
+                        .chars()
+                        .take(MAX_SNIPPET_CHARS)
+                        .collect();
                     write_row(i + 1, &snippet)
                 }),
                 None => write_row(ch.content.line_no, &ch.content.line_text),
@@ -154,7 +161,11 @@ pub fn write_content_hits<W: Write>(
         } else if opts.all_matches {
             out.write_all(&full_path).and_then(|()| {
                 let separator = if opts.print0 { '\0' } else { ':' };
-                writeln!(out, "{separator}{}:{}", ch.content.line_no, ch.content.line_text)
+                writeln!(
+                    out,
+                    "{separator}{}:{}",
+                    ch.content.line_no, ch.content.line_text
+                )
             })
         } else {
             write_raw_row(&mut out, &full_path, opts.print0)
@@ -177,7 +188,12 @@ pub fn write_content_hits<W: Write>(
 /// Time of change or size in front of the row, if the query is about it.
 fn write_detail<W: Write>(out: &mut W, query: &Query, hit: &SearchHit) -> io::Result<()> {
     match query.detail() {
-        Some(detail) => write!(out, "\x1b[36m{:>w$}\x1b[0m  ", detail.format(hit.value), w = detail.width()),
+        Some(detail) => write!(
+            out,
+            "\x1b[36m{:>w$}\x1b[0m  ",
+            detail.format(hit.value),
+            w = detail.width()
+        ),
         None => Ok(()),
     }
 }
@@ -209,7 +225,12 @@ fn write_colored_content_row<W: Write>(
     let marks = highlight_positions(name, terms);
     write_highlighted_sanitized(out, name, &marks, "")?;
     write!(out, "\x1b[0;36m:{line_no}\x1b[0m  ")?;
-    write_highlighted_sanitized(out, snippet.as_bytes(), &content_marks(snippet, pattern), "90")?;
+    write_highlighted_sanitized(
+        out,
+        snippet.as_bytes(),
+        &content_marks(snippet, pattern),
+        "90",
+    )?;
     out.write_all(b"\x1b[0m\n")
 }
 
@@ -394,7 +415,10 @@ pub fn file_times_and_size(path: &[u8]) -> Option<(i64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     let meta = std::fs::symlink_metadata(std::ffi::OsStr::from_bytes(path)).ok()?;
-    let changed = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
+    let changed = meta
+        .mtime()
+        .saturating_mul(1_000_000_000)
+        .saturating_add(meta.mtime_nsec());
     Some((changed, meta.len()))
 }
 

@@ -180,12 +180,7 @@ pub struct VisibilityChecker {
 }
 
 impl VisibilityChecker {
-    pub fn is_visible(
-        &mut self,
-        index: &IndexFile,
-        entry: &EntryRecord,
-        full_path: &[u8],
-    ) -> bool {
+    pub fn is_visible(&mut self, index: &IndexFile, entry: &EntryRecord, full_path: &[u8]) -> bool {
         if !self.is_dir_visible(index, entry.dir_id, 0) {
             return false;
         }
@@ -230,7 +225,10 @@ mod tests {
 
     #[test]
     fn only_the_system_index_is_shared_and_only_with_system_groups() {
-        assert_eq!(shared_index_gid(Path::new("/home/u/.cache/flocate/index.floc")), None);
+        assert_eq!(
+            shared_index_gid(Path::new("/home/u/.cache/flocate/index.floc")),
+            None
+        );
         assert!(!is_shareable_gid(0));
         assert!(is_shareable_gid(973));
         assert!(!is_shareable_gid(1000));
@@ -265,7 +263,9 @@ mod tests {
             fs::create_dir_all(&child_0755).unwrap();
             fs::set_permissions(&child_0755, fs::Permissions::from_mode(0o755)).unwrap();
             fs::set_permissions(&exec_only_parent, fs::Permissions::from_mode(0o111)).unwrap();
-            assert!(!is_dir_chain_accessible_path(child_0755.as_os_str().as_bytes()));
+            assert!(!is_dir_chain_accessible_path(
+                child_0755.as_os_str().as_bytes()
+            ));
             fs::set_permissions(&exec_only_parent, fs::Permissions::from_mode(0o700)).unwrap();
         }
 

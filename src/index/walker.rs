@@ -6,17 +6,15 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use crate::classify::{
-    ClassifyRules, TypeFlags, classify_entry_with_rules, dir_noise_level_at,
-};
+use crate::classify::{ClassifyRules, TypeFlags, classify_entry_with_rules, dir_noise_level_at};
 use crate::config::{DEFAULT_SNAPSHOT_DIRS, ExcludeRules, RuntimeConfig};
 use crate::index::format::{
-    DIR_FLAG_UNCERTAIN, DISK_LINKED, IndexBuilder, IndexError, IndexFile, NO_CHILD_DIR, NO_PARENT, UpdateLock,
-    timespec_to_ns,
+    DIR_FLAG_UNCERTAIN, DISK_LINKED, IndexBuilder, IndexError, IndexFile, NO_CHILD_DIR, NO_PARENT,
+    UpdateLock, timespec_to_ns,
 };
 use crate::index::mounts::MountFilter;
 
@@ -321,7 +319,12 @@ fn scan_to_builder_with_old(
                 entry.type_flags,
                 entry.mtime_ns,
                 entry.size,
-                entry.disk | if entry.link_id.is_some() { DISK_LINKED } else { 0 },
+                entry.disk
+                    | if entry.link_id.is_some() {
+                        DISK_LINKED
+                    } else {
+                        0
+                    },
             )?;
         }
     }
@@ -433,8 +436,7 @@ fn reuse_cached_dir<'scope, 'a: 'scope>(
                     mtime_ns = child_meta.mtime_ns;
                     size = child_meta.size;
                     disk = child_meta.disk;
-                    let child_noise =
-                        dir_noise_level_at(&child_path, noise_level, shared.classify);
+                    let child_noise = dir_noise_level_at(&child_path, noise_level, shared.classify);
                     if shared
                         .visited
                         .lock()
@@ -474,7 +476,12 @@ fn reuse_cached_dir<'scope, 'a: 'scope>(
                     );
                     (flags.bits(), m.mtime_ns, m.size, m.disk)
                 }
-                None => (old_e.type_flags, old_e.mtime_ns, old_e.size, old_e.disk_bytes()),
+                None => (
+                    old_e.type_flags,
+                    old_e.mtime_ns,
+                    old_e.size,
+                    old_e.disk_bytes(),
+                ),
             };
             entries.push(ScannedEntry {
                 name: name.to_vec(),
@@ -506,7 +513,14 @@ fn reuse_cached_dir<'scope, 'a: 'scope>(
     for (child_path, child_meta, child_noise) in subdirs {
         let parent_clone = parent_for_children.clone();
         scope.spawn(move |s| {
-            scan_dir_recursive(s, child_path, Some(parent_clone), child_meta, child_noise, shared);
+            scan_dir_recursive(
+                s,
+                child_path,
+                Some(parent_clone),
+                child_meta,
+                child_noise,
+                shared,
+            );
         });
     }
 }
@@ -668,7 +682,14 @@ fn rescan_dir_from_fs<'scope, 'a: 'scope>(
     for (child_path, child_meta, child_noise) in subdirs {
         let parent_clone = parent_for_children.clone();
         scope.spawn(move |s| {
-            scan_dir_recursive(s, child_path, Some(parent_clone), child_meta, child_noise, shared);
+            scan_dir_recursive(
+                s,
+                child_path,
+                Some(parent_clone),
+                child_meta,
+                child_noise,
+                shared,
+            );
         });
     }
 }
@@ -715,9 +736,7 @@ fn stat_at_fd(dir_fd: libc::c_int, name: &CStr) -> Option<StatMeta> {
     }
 
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    let rc2 = unsafe {
-        libc::fstatat(dir_fd, name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW)
-    };
+    let rc2 = unsafe { libc::fstatat(dir_fd, name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) };
     if rc2 == 0 {
         return Some(StatMeta {
             dev_id: st.st_dev as u64,

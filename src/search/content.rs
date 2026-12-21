@@ -6,7 +6,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use memchr::{memchr, memchr2, memchr_iter, memmem};
+use memchr::{memchr, memchr_iter, memchr2, memmem};
 use rayon::prelude::*;
 
 use crate::classify::TypeFlags;
@@ -293,11 +293,7 @@ fn scan_wave(
         })
         .collect();
 
-    if is_cancelled() {
-        None
-    } else {
-        Some(hits)
-    }
+    if is_cancelled() { None } else { Some(hits) }
 }
 
 /// Which bytes of `line` belong to an occurrence of the text that a content search looks for.
@@ -335,7 +331,11 @@ impl CompiledNeedle {
     pub(crate) fn new(pattern: &str) -> Self {
         let is_ascii = pattern.is_ascii();
         let lower_bytes = if is_ascii {
-            pattern.as_bytes().iter().map(|b| b.to_ascii_lowercase()).collect()
+            pattern
+                .as_bytes()
+                .iter()
+                .map(|b| b.to_ascii_lowercase())
+                .collect()
         } else {
             pattern.to_lowercase().into_bytes()
         };
@@ -409,7 +409,10 @@ impl CompiledNeedle {
         }
         // Cap raw slice generously (at most 4 bytes per UTF-8 char), then truncate cleanly by chars.
         let safe_raw = &raw_line[..raw_line.len().min(MAX_SNIPPET_CHARS * 4)];
-        let spaced: Vec<u8> = safe_raw.iter().map(|&b| if b == b'\t' { b' ' } else { b }).collect();
+        let spaced: Vec<u8> = safe_raw
+            .iter()
+            .map(|&b| if b == b'\t' { b' ' } else { b })
+            .collect();
         let mut line_text = sanitize_for_terminal(&spaced);
         if line_text.chars().count() > MAX_SNIPPET_CHARS {
             line_text = line_text.chars().take(MAX_SNIPPET_CHARS).collect();
@@ -420,7 +423,12 @@ impl CompiledNeedle {
 }
 
 /// SIMD-accelerated ASCII case-insensitive substring search using `memchr2`.
-fn find_ascii_ci(haystack: &[u8], lower_needle: &[u8], first_lo: u8, first_hi: u8) -> Option<usize> {
+fn find_ascii_ci(
+    haystack: &[u8],
+    lower_needle: &[u8],
+    first_lo: u8,
+    first_hi: u8,
+) -> Option<usize> {
     let nlen = lower_needle.len();
     if haystack.len() < nlen {
         return None;
@@ -451,10 +459,10 @@ fn find_ascii_ci(haystack: &[u8], lower_needle: &[u8], first_lo: u8, first_hi: u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::{self, File};
-    use std::io::Write;
     use crate::config::RuntimeConfig;
     use crate::index::walker::build_full_index;
+    use std::fs::{self, File};
+    use std::io::Write;
 
     #[test]
     fn ascii_ci_simd_finds_line_number_and_snippet() {
@@ -479,7 +487,9 @@ mod tests {
     fn marks_every_occurrence_in_a_line() {
         let marked = |line: &str, pattern: &str| {
             let marks = content_marks(line, pattern);
-            line.char_indices().map(|(i, c)| if marks[i] { c } else { '.' }).collect::<String>()
+            line.char_indices()
+                .map(|(i, c)| if marks[i] { c } else { '.' })
+                .collect::<String>()
         };
         assert_eq!(marked("listen LISTEN 80", "listen"), "listen.LISTEN...");
         assert_eq!(marked("İİ SÖKORD", "sökord"), "...SÖKORD");
@@ -500,7 +510,8 @@ mod tests {
         fs::create_dir_all(root.join("bin")).unwrap();
 
         let mut f1 = File::create(root.join("etc/nginx/nginx.conf")).unwrap();
-        f1.write_all(b"events {}\nhttp {\n    listen 8080;\n}\n").unwrap();
+        f1.write_all(b"events {}\nhttp {\n    listen 8080;\n}\n")
+            .unwrap();
 
         let mut f2 = File::create(root.join("bin/prog.bin")).unwrap();
         f2.write_all(b"\x7fELF\x00listen 8080\x00").unwrap();

@@ -33,9 +33,5 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Run shared checks (line limits, check, clippy, tests, musl, JS, completions, licenses, groff, shellcheck)
+      - name: Run shared checks (line limits, check, clippy, rustfmt, tests, musl, JS, completions, licenses, groff, shellcheck)
         run: ./scripts/check.sh --ci --musl
-
-      - name: Check formatting with rustfmt (advisory)
-        continue-on-error: true
-        run: cargo fmt --all -- --check

@@ -17,10 +17,8 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new(tag: &str) -> Self {
         let seq = INC_SEQ.fetch_add(1, Ordering::Relaxed);
-        let p = std::env::temp_dir().join(format!(
-            "flocate-inc-{tag}-{}-{seq}",
-            std::process::id()
-        ));
+        let p =
+            std::env::temp_dir().join(format!("flocate-inc-{tag}-{}-{seq}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
@@ -104,7 +102,8 @@ fn snapshot_index(idx: &IndexFile) -> (Vec<DirSnapshot>, Vec<EntrySnapshot>) {
                 type_flags: e.type_flags,
                 size: e.size,
                 mtime_ns: e.mtime_ns,
-                has_child_dir: e.child_dir_id != flocate::index::format::NO_CHILD_DIR && e.link_number().is_none(),
+                has_child_dir: e.child_dir_id != flocate::index::format::NO_CHILD_DIR
+                    && e.link_number().is_none(),
             }
         })
         .collect();
@@ -240,8 +239,10 @@ fn randomized_incremental_matches_full_and_respects_uncertain() {
     .unwrap();
 
     // 4h. Change files in place, which leaves their directory unchanged, so it is reused.
-    let mut in_place: Vec<PathBuf> =
-        fs::read_dir(root.join("home/docs/2025")).unwrap().map(|e| e.unwrap().path()).collect();
+    let mut in_place: Vec<PathBuf> = fs::read_dir(root.join("home/docs/2025"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
     in_place.sort();
     fs::write(&in_place[0], b"longer than it was before").unwrap();
     fs::set_permissions(&in_place[1], fs::Permissions::from_mode(0o755)).unwrap();
@@ -269,7 +270,10 @@ fn randomized_incremental_matches_full_and_respects_uncertain() {
     let (dirs_inc, entries_inc) = snapshot_index(&idx_inc);
     let (dirs_full, entries_full) = snapshot_index(&idx_full);
 
-    assert_eq!(dirs_inc, dirs_full, "directory tables diverged between incremental and full");
+    assert_eq!(
+        dirs_inc, dirs_full,
+        "directory tables diverged between incremental and full"
+    );
     assert_eq!(
         entries_inc, entries_full,
         "entry tables diverged between incremental and full"
@@ -319,10 +323,11 @@ fn config_toml_rules_hash_change_triggers_automatic_full_reindex() {
     assert_eq!(s1.reason, UpdateReason::NoExistingIndex);
 
     let idx1 = IndexFile::open(&db).unwrap();
-    assert!(idx1
-        .entries()
-        .iter()
-        .any(|e| idx1.entry_name(e) == Some(b"secret.txt")));
+    assert!(
+        idx1.entries()
+            .iter()
+            .any(|e| idx1.entry_name(e) == Some(b"secret.txt"))
+    );
     let hcl_before = idx1
         .entries()
         .iter()
