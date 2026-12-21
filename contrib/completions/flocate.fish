@@ -34,5 +34,6 @@ complete -c flocate -s i -l interactive -d 'Launch interactive TUI (draws on /de
 complete -c flocate -l web -d 'Start the local Web UI server on 127.0.0.1 (configurable via [web] in config.toml)'
 complete -c flocate -l web-if-enabled -d 'Start the Web UI only if `[web] enabled = true` in config.toml (for systemd services)'
 complete -c flocate -l open -d 'Open the Web UI in the default browser when starting --web'
+complete -c flocate -l krunner -d 'Answer searches from KRunner and the KDE application launcher (started by D-Bus when needed)'
 complete -c flocate -s h -l help -d 'Print help'
 complete -c flocate -s V -l version -d 'Print version'

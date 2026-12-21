@@ -12,6 +12,7 @@ use flocate::classify::TypeFlags;
 use flocate::config::{APP_VERSION, RuntimeConfig};
 use flocate::index::format::{DIR_FLAG_UNCERTAIN, IndexError, IndexFile};
 use flocate::index::walker::{UpdateReason, update_index};
+use flocate::krunner::run_krunner;
 use flocate::output::{
     OutputOptions, format_bytes, format_timestamp_local, sanitize_for_terminal,
     stdin_and_stdout_are_tty, stdout_is_tty, write_content_hits, write_hits,
@@ -174,6 +175,10 @@ struct Cli {
     #[arg(long)]
     open: bool,
 
+    /// Answer searches from KRunner and the KDE application launcher (started by D-Bus when needed)
+    #[arg(long, conflicts_with_all = ["query", "update", "stats", "web", "web_if_enabled", "interactive", "du", "system"])]
+    krunner: bool,
+
     /// Search terms, inline filters (@conf, !bak), or quoted phrases ("my file")
     #[arg(value_name = "QUERY")]
     query: Vec<String>,
@@ -200,6 +205,7 @@ fn main() -> ExitCode {
     // Only programs that keep running need to notice a newer system index.
     let watch = !cli.stats && (cli.web
             || cli.web_if_enabled
+            || cli.krunner
             || cli.interactive
             || (cli.query.is_empty() && cli.du.is_none()));
     let mut system_watcher = None;
@@ -286,6 +292,16 @@ fn main() -> ExitCode {
             is_system: cli.system,
         };
         return match run_web_server(cfg, web_opts, system_index, system_watcher) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(msg) => {
+                eprintln!("flocate: {msg}");
+                ExitCode::from(2)
+            }
+        };
+    }
+
+    if cli.krunner {
+        return match run_krunner(&cfg, system_index, system_watcher) {
             Ok(()) => ExitCode::SUCCESS,
             Err(msg) => {
                 eprintln!("flocate: {msg}");

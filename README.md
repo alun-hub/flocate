@@ -79,6 +79,8 @@ sudo flocate --update
 sudo systemctl enable --now flocate-update.timer
 ```
 
+On KDE Plasma, also install `flocate-kde` to search from [KRunner](#kde-plasma-krunner).
+
 ### Static Linux Binary (Any Distro)
 
 Download the `x86_64-unknown-linux-musl` tarball from [GitHub Releases](https://github.com/alun-hub/flocate/releases) (zero runtime library dependencies):
@@ -190,6 +192,28 @@ Times and sizes are read from the disk, so recent changes count. Only when more 
 
 The index has stored the space on disk since format 2. After upgrading from 0.67 or earlier, run `flocate --update` once, and `sudo flocate --update` for the system index. This is done automatically if the timers are enabled.
 
+## KDE Plasma (KRunner)
+
+Search from KRunner (`Alt+Space`) and the search field of the application launcher. Install `flocate-kde`, or
+copy the two files in [contrib/kde/](contrib/kde/) and correct the path in the `.service` file:
+
+```bash
+install -Dm644 contrib/kde/io.github.alun_hub.flocate.desktop -t ~/.local/share/krunner/dbusplugins/
+install -Dm644 contrib/kde/io.github.alun_hub.flocate.service -t ~/.local/share/dbus-1/services/
+```
+
+Then log out and in. The search can be turned off among the other plugins of Plasma Search in System Settings.
+
+- `f ngnix @conf` searches only for files, with misspellings and all filters: `f @doc changed:7d`, `f @conf /listen`.
+  A search for text inside files also needs a name, a type or a filter.
+- Without `f `, at most three files whose name starts with what you typed are shown, below programs and settings.
+- `Enter` opens the file in its default application. Programs, scripts and launchers are never started, only shown
+  in their folder. The buttons show the file in its folder or copy its path.
+- **Show all in flocate** opens the TUI in Konsole with the same search. `Enter` there shows the file in Dolphin.
+
+D-Bus starts `flocate --krunner` when it is needed, and it ends after 10 minutes without a search. KRunner only shows
+a list, so it has no preview, match modes, sorting or disk usage: use **Show all in flocate** for those.
+
 ---
 
 ## Keybindings (TUI & Web UI)
@@ -218,6 +242,7 @@ The index has stored the space on disk since format 2. After upgrading from 0.67
 | In disk usage: `Enter` / `→`, `Backspace` / `←` | Open a folder, go up. `Enter` on a file prints its path and exits | Same, or click a folder and `Up`. `Enter` on a file copies its path |
 | In disk usage: `f`, `a` | Largest files in the folder and below; space on disk or file sizes | Same, or click `Largest files` and `File sizes` |
 | – | Start at a folder with `flocate -i --du DIR` | The folder is in the address after `#` |
+| – | Opened from KRunner with **Show all in flocate** | Not opened from KRunner, since the TUI needs no server and no login |
 | `Ctrl+U` / `Ctrl+W` | Clear query / delete previous word | Standard input editing |
 
 ---

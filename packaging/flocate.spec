@@ -28,6 +28,18 @@ matching, file type classification (bin, conf, lib, dir, script, code, doc,
 etc.), incremental directory mtime updates, index-guided parallel content grep,
 and an interactive TUI rendered on /dev/tty.
 
+%package kde
+Summary:        Search files with flocate from KRunner in KDE Plasma
+BuildArch:      noarch
+Requires:       %{name} = %{version}-%{release}
+Requires:       kf6-filesystem
+Recommends:     konsole
+Recommends:     dolphin
+
+%description kde
+Finds files from KRunner and the application launcher of KDE Plasma, also when
+their names are misspelled.
+
 %prep
 %autosetup -n %{name}-%{version} -a 1
 
@@ -69,6 +81,10 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
     %{buildroot}%{_userunitdir}/flocate-update.service \
     %{buildroot}%{_userunitdir}/flocate-web.service
 
+# KRunner plugin
+install -Dpm 0644 contrib/kde/io.github.alun_hub.flocate.desktop %{buildroot}%{_datadir}/krunner/dbusplugins/io.github.alun_hub.flocate.desktop
+install -Dpm 0644 contrib/kde/io.github.alun_hub.flocate.service %{buildroot}%{_datadir}/dbus-1/services/io.github.alun_hub.flocate.service
+
 %post
 %systemd_post flocate-update.timer
 %systemd_user_post flocate-update.timer flocate-web.service
@@ -102,6 +118,13 @@ sed -i 's|%h/.local/bin/flocate|%{_bindir}/flocate|g' \
 %{_userunitdir}/flocate-update.service
 %{_userunitdir}/flocate-update.timer
 %{_userunitdir}/flocate-web.service
+
+%files kde
+%license LICENSE
+%dir %{_datadir}/krunner
+%dir %{_datadir}/krunner/dbusplugins
+%{_datadir}/krunner/dbusplugins/io.github.alun_hub.flocate.desktop
+%{_datadir}/dbus-1/services/io.github.alun_hub.flocate.service
 
 %changelog
 * Sun Dec 20 2026 alun <alun@localhost> - 0.68-1

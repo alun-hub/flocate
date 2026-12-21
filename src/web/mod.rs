@@ -335,11 +335,11 @@ fn is_loopback_bind(bind: &str) -> bool {
     trimmed.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-fn file_fingerprint(path: &PathBuf) -> Option<Fingerprint> {
+pub(crate) fn file_fingerprint(path: &PathBuf) -> Option<Fingerprint> {
     Some(fingerprint(&fs::metadata(path).ok()?))
 }
 
-fn load_index_with_fingerprint(
+pub(crate) fn load_index_with_fingerprint(
     path: &PathBuf,
 ) -> (Option<Arc<IndexFile>>, Option<Fingerprint>) {
     let fp = file_fingerprint(path);
@@ -1233,7 +1233,7 @@ fn query_param_bytes(query: &str, key: &str) -> Option<Vec<u8>> {
 }
 
 /// Keeps `/`, so that paths stay readable in the address of the page.
-fn percent_encode(bytes: &[u8]) -> String {
+pub(crate) fn percent_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len());
     for &b in bytes {
         if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
@@ -1249,7 +1249,7 @@ pub fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&percent_decode_bytes(input)).into_owned()
 }
 
-fn percent_decode_bytes(input: &str) -> Vec<u8> {
+pub(crate) fn percent_decode_bytes(input: &str) -> Vec<u8> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

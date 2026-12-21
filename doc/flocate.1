@@ -206,6 +206,15 @@ Start the local browser-based Web UI server (default:
 .IR http://127.0.0.1:7878 ),
 providing the same Google-style search experience, file type pills, match modes, content grep, and live preview in a web browser. Automatically hot-reloads the index when updated.
 .TP
+.B \-\-krunner
+Answer searches from KRunner and the application launcher of KDE Plasma. Started by D\-Bus when needed, and ends
+after 10 minutes without a search. Begin with
+.B "f "
+to search only for files, with misspellings and all filters, as in
+.BR "f ngnix @conf" .
+Without it, at most three files whose name starts with the text are shown. Programs, scripts and launchers are
+never started, only shown in their folder.
+.TP
 .B \-\-web\-if\-enabled
 Used by
 .IR flocate\-web.service :
