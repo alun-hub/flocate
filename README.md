@@ -79,6 +79,8 @@ sudo flocate --update
 sudo systemctl enable --now flocate-update.timer
 ```
 
+On KDE Plasma, also install `flocate-kde` to search from [KRunner](#kde-plasma-krunner).
+
 ### Static Linux Binary (Any Distro)
 
 Download the `x86_64-unknown-linux-musl` tarball from [GitHub Releases](https://github.com/alun-hub/flocate/releases) (zero runtime library dependencies):
@@ -171,21 +173,46 @@ Times and sizes are read from the disk, so recent changes count. Only when more 
 | Content search, grep | Searches for text inside files (`/text` or `-g`). The other words decide which files are read. |
 | Index | The file with names and metadata that searches use. New files are found after the next update. |
 | Personal / system index | The index of your own files, and the one root builds of the whole computer for all users. |
-| Match tier | Results that match equally well: Exact, Prefix (the name starts with the query), Substring, Fuzzy, Typo. `Alt+↓`/`Alt+↑` jump between them. |
+| Match tier | Results that match equally well: Exact, Prefix (the name starts with the query), Substring, Fuzzy, Typo, and last Scattered (the letters are spread out in the middle of words, often a coincidence). `Alt+↓`/`Alt+↑` jump between them. |
 | Noise | Directories with copies or generated files, such as `node_modules` and container storage. They are ranked lower. |
 | Phrase | Words in quotation marks, which must stand together: `"min fil"`. |
 | Type | Kind of file, e.g. `@conf` for configuration. `man flocate` explains all types. |
 
 ## Disk Usage
 
-`flocate --du [DIR]` lists what is in a folder, the largest first. Without `DIR` it starts where indexing started. In the TUI and the Web UI, press `Alt+D`, or start the TUI there with `flocate -i --du [DIR]`. You can then go in and out of folders, list the largest files in a folder and everything below it, and go up to an overview of the file systems and how full they are.
+`flocate --du [DIR]` lists what is in a folder, the largest first. `DIR` must come directly after `--du`. Without it, the list starts where indexing started, or with the overview of the file systems if that is several places. In the TUI and the Web UI, press `Alt+D`, or start the TUI there with `flocate -i --du [DIR]`. You can then go in and out of folders, list the largest files in a folder and everything below it, and go up to an overview of the file systems and how full they are.
 
-- **On disk** is the space that files really take, as `du` counts it: a sparse file such as a disk image can take much less than its size, and a file with several hard links is counted once, at the first of its names that you may see. `--apparent-size`, or `a`, goes by the sizes of the files instead.
-- Everything comes from the index, so the numbers are from its last update (`Alt+U` updates it). Only how full the file systems are is read at once.
+- **On disk** is the space that files really take, as `du` counts it: a sparse file such as a disk image can take much less than its size, and a file with several hard links is counted once, at the first of its names that you may see. The other names are marked `hard link, counted elsewhere`. Only a file with names in both your own and the system index is counted in both. `--apparent-size`, or `a`, goes by the sizes of the files instead, and directories themselves then take no space.
+- Everything comes from the index, so the numbers are from its last update (`Alt+U` updates your own index). Only how full the file systems are is read when you look. What is below the roots of your own index comes from there, unless it is more than 24 hours older than a system index that also has those folders.
+- The percentage and the bar show the share of the folder. In the overview they show how full the file system is, and the sizes leave out other file systems mounted below.
 - What is not indexed is not counted: excluded folders, snapshots, and folders you may not read. `df` can therefore show more. On Btrfs, files that share data (reflinks) are counted in full, and compression does not show.
+- The command shows the 25 largest in a terminal and everything when piped; `-n` changes this. The TUI and the Web UI show at most 1,000 rows, and the sum of the rest.
 - Piped, or with `--plain`, each line is the number of bytes, a tab and the path.
+- `--du` can be combined with `--user`, `--system` and `--db`, but not with search words or filters.
 
 The index has stored the space on disk since format 2. After upgrading from 0.67 or earlier, run `flocate --update` once, and `sudo flocate --update` for the system index. This is done automatically if the timers are enabled.
+
+## KDE Plasma (KRunner)
+
+Search from KRunner (`Alt+Space`) and the search field of the application launcher. Install `flocate-kde`, or
+copy the two files in [contrib/kde/](contrib/kde/) and correct the path in the `.service` file:
+
+```bash
+install -Dm644 contrib/kde/io.github.alun_hub.flocate.desktop -t ~/.local/share/krunner/dbusplugins/
+install -Dm644 contrib/kde/io.github.alun_hub.flocate.service -t ~/.local/share/dbus-1/services/
+```
+
+Then log out and in. The search can be turned off among the other plugins of Plasma Search in System Settings.
+
+- `f ngnix @conf` searches only for files, with misspellings and all filters: `f @doc changed:7d`, `f @conf /listen`.
+  A search for text inside files also needs a name, a type or a filter.
+- Without `f `, at most three files whose name starts with what you typed are shown, below programs and settings.
+- `Enter` opens the file in its default application. Programs, scripts and launchers are never started, only shown
+  in their folder. The buttons show the file in its folder or copy its path.
+- **Show all in flocate** opens the TUI in Konsole with the same search. `Enter` there shows the file in Dolphin.
+
+D-Bus starts `flocate --krunner` when it is needed, and it ends after 10 minutes without a search. KRunner only shows
+a list, so it has no preview, match modes, sorting or disk usage: use **Show all in flocate** for those.
 
 ---
 
@@ -199,7 +226,7 @@ The index has stored the space on disk since format 2. After upgrading from 0.67
 | `↑` / `↓` / `Ctrl+K` / `Ctrl+J` | Move selection | Move selection (`↑` / `↓`) |
 | `Tab` / `Shift+Tab` / `Alt+1..8` | Switch file type filter pill | Toggle `@type` filter inline (`Alt+1..8` or click a name) |
 | `F3` / `Ctrl+F` / `Alt+E,S,F,B` | Switch match mode (`Exact`, `Substring`, `Fuzzy`, `Broad`) | Switch match mode (`F3`, `Alt+E,S,F,B`, or click the scale) |
-| `Alt+↓` / `Alt+↑` / `F4` | Jump between match tiers (`Exact` → `Prefix` → `Substring` → `Fuzzy` → `Typo`) | Same, or click a kind of match above the results |
+| `Alt+↓` / `Alt+↑` / `F4` | Jump between match tiers (`Exact` → `Prefix` → `Substring` → `Fuzzy` → `Typo` → `Scattered`) | Same, or click a kind of match above the results |
 | `Ctrl+G` (or type `/text`) | Toggle inline content grep inside matching files | Toggle inline content grep |
 | `Alt+N` / `Alt+P` | Next / previous match inside the selected file | Same, or click `Previous` / `Next` above the preview |
 | – | The preview shows all matches in a file, so `--all-matches` is only for the command line, where there is no preview | Same |
@@ -211,10 +238,11 @@ The index has stored the space on disk since format 2. After upgrading from 0.67
 | – | Start with a search from the command line, e.g. `flocate -i sudo @conf` | The search is in the address after `#`, so Back, reloading and bookmarks work. It is never sent to the server. |
 | `Alt+U` | Update your own index in the background and repeat the search | Same, or click `Update index` |
 | – | The terminal decides the colors, so there is no light or dark mode to choose | Click `Light mode` / `Dark mode`; follows the system until then |
-| `Alt+D` | Disk usage of the folder of the selected file, or of everything; again or `Esc` to return to the search | Same, or click `Disk usage` |
+| `Alt+D` | Disk usage of the folder of the selected file, or of everything; again, `Esc` or `q` to return to the search | Same, or click `Disk usage` and `Back to search` |
 | In disk usage: `Enter` / `→`, `Backspace` / `←` | Open a folder, go up. `Enter` on a file prints its path and exits | Same, or click a folder and `Up`. `Enter` on a file copies its path |
 | In disk usage: `f`, `a` | Largest files in the folder and below; space on disk or file sizes | Same, or click `Largest files` and `File sizes` |
 | – | Start at a folder with `flocate -i --du DIR` | The folder is in the address after `#` |
+| – | Opened from KRunner with **Show all in flocate** | Not opened from KRunner, since the TUI needs no server and no login |
 | `Ctrl+U` / `Ctrl+W` | Clear query / delete previous word | Standard input editing |
 
 ---

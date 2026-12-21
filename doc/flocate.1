@@ -95,7 +95,11 @@ to show only one of them.
 .BR \-\-du " [\fIDIR\fR]"
 Show what takes up the most space in
 .IR DIR ,
-or in everything that is indexed. See
+or in everything that is indexed.
+.I DIR
+must come directly after the option. Can be combined with
+.BR \-\-user ", " \-\-system ", " \-\-db ", " \-\-limit " and " \-\-plain ,
+but not with a query or filters. See
 .BR "DISK USAGE" .
 With
 .BR \-i ,
@@ -168,7 +172,9 @@ Exclude paths or filenames containing
 (case-insensitive). Repeatable.
 .TP
 .BI \-n ", " \-\-limit " N"
-Maximum number of files to display (default 25 in a terminal, unlimited when piped).
+Maximum number of files, or of rows with
+.BR \-\-du ,
+to display (default 25 in a terminal, unlimited when piped).
 .TP
 .BR \-c ", " \-\-count
 Print only the number of files found. Without
@@ -199,6 +205,15 @@ work seamlessly.
 Start the local browser-based Web UI server (default:
 .IR http://127.0.0.1:7878 ),
 providing the same Google-style search experience, file type pills, match modes, content grep, and live preview in a web browser. Automatically hot-reloads the index when updated.
+.TP
+.B \-\-krunner
+Answer searches from KRunner and the application launcher of KDE Plasma. Started by D\-Bus when needed, and ends
+after 10 minutes without a search. Begin with
+.B "f "
+to search only for files, with misspellings and all filters, as in
+.BR "f ngnix @conf" .
+Without it, at most three files whose name starts with the text are shown. Programs, scripts and launchers are
+never started, only shown in their folder.
 .TP
 .B \-\-web\-if\-enabled
 Used by
@@ -339,7 +354,12 @@ ones. If Broad shows too many irrelevant files, choose a stricter mode. Better m
 .B flocate \-\-du
 and
 .B Alt+D
-in the TUI and the Web UI show which file systems, directories and files take up the most space, the largest first. In the TUI and the Web UI these keys are used:
+in the TUI and the Web UI show which file systems, directories and files take up the most space, the largest first. Without a directory,
+.B \-\-du
+starts where indexing started, or with the overview of the file systems if that is several places. In the TUI and the Web UI these keys are used:
+.TP
+.B Up / Down / PgUp / PgDn / Home / End
+Select a row.
 .TP
 .B Enter / Right
 Open the directory. On a file, Enter prints its path and exits (in the Web UI: copies the path).
@@ -357,19 +377,27 @@ Switch between space on disk and file sizes.
 Copy the path, open the folder, open the editor and update the index, as in the search.
 .TP
 .B Esc / q / Alt+D
-Return to the search.
+Return to the search. In the TUI, Ctrl+C exits.
+.PP
+The percentage and the bar show the share of the directory. In the overview they show how full the file system is, and the sizes leave out other file systems mounted below. The TUI and the Web UI show at most 1,000 rows, and the sum of the rest.
 .PP
 Space on disk is counted as
 .BR du (1)
-does: sparse files can take much less than their size, and a file with several hard links is counted once, at the first of its names that you may see. Files that share data on Btrfs (reflinks) are counted in full, and compression does not show.
+does: sparse files can take much less than their size, and a file with several hard links is counted once, at the first of its names that you may see. The other names are marked as hard links. Only a file with names in both your own index and the system index is counted in both. With file sizes, directories themselves take no space. Files that share data on Btrfs (reflinks) are counted in full, and compression does not show.
 .PP
-The numbers are from the last update of the index; only how full the file systems are is read at once. Directories that are excluded, or that you may not read, are not counted, so
+The numbers are from the last update of the index; only how full the file systems are is read when they are shown. Files below the roots of your own index are taken from there, unless it is more than 24 hours older than a system index that also has those directories. Directories that are excluded, or that you may not read, are not counted, so
 .BR df (1)
 can show more.
 .PP
 When piped or with
 .BR \-\-plain ,
 each line is the number of bytes, a tab and the path.
+.PP
+The space on disk is stored in the index since version 0.68. After upgrading from an earlier version, run
+.B flocate \-\-update
+once, and
+.B sudo flocate \-\-update
+for the system index. Enabled timers do this by themselves.
 .SH TERMS
 .TP
 .B Content search, grep
@@ -382,7 +410,7 @@ The file with the names and metadata that searches use, so that the disk does no
 The first screen of the TUI and the Web UI, with only a search field.
 .TP
 .B Match tier
-A group of results that match equally well: Exact, Prefix (the name starts with the query), Substring, Fuzzy and Typo. Results are ordered roughly by tier, and Alt+Up and Alt+Down jump between them.
+A group of results that match equally well: Exact, Prefix (the name starts with the query), Substring, Fuzzy, Typo, and last Scattered (the letters are spread out in the middle of words, often a coincidence). Results are ordered roughly by tier, and Alt+Up and Alt+Down jump between them.
 .TP
 .B Noise
 Directories with copies or generated files, which are ranked lower. See
@@ -453,7 +481,7 @@ Cycle through or choose the match mode: Exact, Substring, Fuzzy or Broad (see
 .BR "MATCH MODES" ).
 .TP
 .B Alt+Down / Alt+Up / Ctrl+Down / Ctrl+Up / F4
-Jump selection directly to the next or previous match tier (Exact -> Prefix -> Substring -> Fuzzy -> Typo).
+Jump selection directly to the next or previous match tier (Exact -> Prefix -> Substring -> Fuzzy -> Typo -> Scattered).
 .TP
 .B Ctrl+G
 Toggle inline
@@ -568,7 +596,7 @@ are taken from your own index, which is normally updated more often and follows 
 .PP
 The TUI and the Web UI show which indexes are searched and when they were updated. They keep using the system index that existed when they were started.
 .SH RANKING
-The best matches are shown first: names that are exactly the query, then names that start with it, contain it, and finally fuzzy and misspelled matches. Within this order, shorter paths, recently changed files and files below the current directory or
+The best matches are shown first: names that are exactly the query, then names that start with it, contain it, then fuzzy and misspelled matches, and finally names where the letters are only scattered in the middle of words. Within this order, shorter paths, recently changed files and files below the current directory or
 .B $HOME
 are preferred.
 .PP
@@ -674,7 +702,7 @@ and delete
 .SH EXIT STATUS
 .TP
 .B 0
-One or more matches found (or update/stats/completions succeeded).
+One or more matches found (or update/stats/disk usage/completions succeeded).
 .TP
 .B 1
 No matches found (or TUI cancelled via Esc/Ctrl+C).
@@ -689,6 +717,7 @@ flocate etc ngnix conf
 flocate "my file" \-n 50
 flocate @conf \-d /etc \-g listen
 flocate \-\-du ~/Downloads
+flocate \-i \-\-du
 flocate \-\-user report
 flocate \-\-system ngnix @conf
 flocate \-0 ngnix | xargs \-0 ls \-l

@@ -3,6 +3,7 @@ pub mod clipboard;
 pub mod config;
 pub mod editor;
 pub mod index;
+pub mod krunner;
 pub mod output;
 pub mod search;
 pub mod security;

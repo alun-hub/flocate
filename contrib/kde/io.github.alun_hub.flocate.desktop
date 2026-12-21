@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Service
+Name=flocate
+Comment=Find files by name, also misspelled
+Comment[sv]=Hitta filer på namn, även felstavade
+Icon=system-search
+X-KDE-ServiceTypes=Plasma/Runner
+X-KDE-PluginInfo-Name=flocate
+X-KDE-PluginInfo-License=MIT
+X-KDE-PluginInfo-EnabledByDefault=true
+X-Plasma-API=DBus
+X-Plasma-DBusRunner-Service=io.github.alun_hub.flocate
+X-Plasma-DBusRunner-Path=/runner
+X-Plasma-Request-Actions-Once=true
+X-Plasma-Runner-Min-Letter-Count=3
+X-Plasma-Runner-Syntaxes=f :q:,f @doc changed:7d :q:
+X-Plasma-Runner-Syntax-Descriptions=Finds files whose name is like :q:,Finds documents changed in the last 7 days

@@ -55,6 +55,7 @@ _flocate() {
 '--web[Start the local Web UI server on 127.0.0.1 (configurable via \[web\] in config.toml)]' \
 '--web-if-enabled[Start the Web UI only if \`\[web\] enabled = true\` in config.toml (for systemd services)]' \
 '--open[Open the Web UI in the default browser when starting --web]' \
+'(--update --stats --web --web-if-enabled -i --interactive --du --system)--krunner[Answer searches from KRunner and the KDE application launcher (started by D-Bus when needed)]' \
 '-h[Print help]' \
 '--help[Print help]' \
 '-V[Print version]' \

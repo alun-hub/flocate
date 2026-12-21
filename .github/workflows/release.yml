@@ -48,7 +48,7 @@ jobs:
           cp target/x86_64-unknown-linux-musl/release/flocate "dist/${PKG}/"
           python3 packaging/third-party-licenses.py > "dist/${PKG}/THIRD-PARTY-LICENSES"
           cp README.md LICENSE doc/flocate.1 contrib/flocate.example.toml "dist/${PKG}/"
-          cp -r contrib/shell contrib/completions contrib/systemd "dist/${PKG}/"
+          cp -r contrib/shell contrib/completions contrib/systemd contrib/kde "dist/${PKG}/"
           tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
           (cd dist && sha256sum "${PKG}.tar.gz" > SHA256SUMS-linux-musl.txt)
 

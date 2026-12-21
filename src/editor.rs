@@ -142,6 +142,11 @@ fn ensure_safe_for_xdg_open(path: &Path, meta: &Metadata) -> Result<(), String> 
     Ok(())
 }
 
+/// Whether opening `path` in its default application cannot start a program that the file contains.
+pub fn is_safe_to_open(path: &Path) -> bool {
+    ensure_regular_file(path).and_then(|meta| ensure_safe_for_xdg_open(path, &meta)).is_ok()
+}
+
 /// Launch the configured CLI editor interactively on `/dev/tty` and wait for it to finish.
 pub fn open_in_cli_editor(
     cfg: &EditorConfig,
