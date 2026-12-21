@@ -111,7 +111,7 @@ if command -v node >/dev/null 2>&1; then
       console.error("ERROR: no Web UI scripts found");
       process.exit(1);
     }
-    console.log(`Web UI JS syntax OK (${extCount} external, ${checked} inline)`);
+    console.log("Web UI JS syntax OK (" + extCount + " external, " + checked + " inline)");
   '
 elif [[ "$CI_MODE" -eq 1 ]]; then
   echo "ERROR: node is required in --ci mode." >&2

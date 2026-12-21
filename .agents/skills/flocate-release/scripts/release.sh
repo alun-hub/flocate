@@ -245,7 +245,7 @@ build_rpms() {
 
   (
     cd "$OUT_DIR"
-    sha256sum *.rpm > SHA256SUMS
+    sha256sum -- *.rpm > SHA256SUMS
   )
 
   echo "==> Built release artifacts in $OUT_DIR:"
