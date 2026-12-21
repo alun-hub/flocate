@@ -501,6 +501,7 @@ fn score_subsequence_from(term: &QueryTerm, candidate: &[u8], start: usize) -> O
     let starts_mid_word = !is_word_start(candidate, start);
     // Whether a later word was entered in the middle, instead of at its first letter.
     let mut enters_mid_word = false;
+    let mut several_words = false;
 
     for (ni, &nb) in needle.iter().enumerate() {
         // For phrases, a space in the query should match a separator in the candidate.
@@ -543,6 +544,7 @@ fn score_subsequence_from(term: &QueryTerm, candidate: &[u8], start: usize) -> O
             } else {
                 consecutive_run = 0;
                 let new_word = (prev + 1..=matched_idx).any(|i| is_word_start(candidate, i));
+                several_words |= new_word;
                 enters_mid_word |= new_word && !is_word_start(candidate, matched_idx);
                 for &skipped in &candidate[prev + 1..matched_idx] {
                     if is_separator(skipped) {
@@ -592,13 +594,14 @@ fn score_subsequence_from(term: &QueryTerm, candidate: &[u8], start: usize) -> O
     score -= extra_tail * 3;
 
     // Abbreviations (`mgmt` -> `management`) and a left-out letter in one word (`confg` -> `myconfig`) are
-    // likely meant.
-    if enters_mid_word && skipped_non_sep > 0 || starts_mid_word && skipped_non_sep > 1 {
+    // likely meant, but not letters from the end of one word and the start of the next.
+    let max_skipped_mid_word = if several_words { 0 } else { 1 };
+    if enters_mid_word && skipped_non_sep > 0 || starts_mid_word && skipped_non_sep > max_skipped_mid_word {
         // 300 to 900, which is less than any misspelled word gets.
         let score = 300 + (score.clamp(2_400, 4_800) - 2_400) / 4;
         return Some(MatchScore { score, kind: MatchKind::Scattered });
     }
-    // With several letters left out, the lead over misspelled words (at most 2600) must be less than what noisy
+    // With several letters left out, the lead over misspelled words (at most 3400) must be less than what noisy
     // directories cost. Otherwise copies hide the user's own files.
     if skipped_non_sep > 1 && !is_acronym {
         score -= 1_200;
@@ -650,6 +653,19 @@ fn split_subwords(candidate: &[u8], out: &mut [(usize, usize); 32]) -> usize {
     count
 }
 
+/// Whether the only difference is that two letters next to each other have changed places, which is one of the
+/// most common typing errors and seldom a coincidence.
+fn is_swapped(lower_needle: &[u8], word: &[u8]) -> bool {
+    let Some(i) = lower_needle.iter().zip(word).position(|(&a, b)| a != b.to_ascii_lowercase()) else {
+        return false;
+    };
+    lower_needle.len() == word.len()
+        && i + 1 < word.len()
+        && lower_needle[i] == word[i + 1].to_ascii_lowercase()
+        && lower_needle[i + 1] == word[i].to_ascii_lowercase()
+        && eq_ignore_ascii_case(&word[i + 2..], &lower_needle[i + 2..])
+}
+
 fn typo_subword_match(term: &QueryTerm, candidate: &[u8]) -> Option<MatchScore> {
     let needle = &term.lower;
     let max_edits = term.max_edits as usize;
@@ -681,6 +697,9 @@ fn typo_subword_match(term: &QueryTerm, candidate: &[u8]) -> Option<MatchScore> 
             }
             let len_diff = word.len().abs_diff(needle.len()) as i32;
             score -= len_diff * 25;
+            if is_swapped(needle, word) {
+                score += 800;
+            }
             if best.is_none_or(|(_, bs)| score > bs) {
                 best = Some((d, score));
             }
@@ -929,6 +948,7 @@ mod tests {
             ("ngnix", "config-unix.h.cmake", Scattered),
             ("ngnix", "SyncEngineWidget-x", Scattered),
             ("ngnix", "nonblocking_unix.go", Scattered), // one letter, but in the middle of another word
+            ("raedme", "_generated_metadata.json", Scattered), // from one word into the next
             ("ngnix", "nginx.conf", Typo),
             ("minfil", "Min Fil.pdf", Subsequence),
             ("mcf", "MyConfigFile.rs", Subsequence),
@@ -950,6 +970,24 @@ mod tests {
         assert!((1..2_000).contains(&(left_out.score - typo.score)));
         // Fuzzy finds them as well, since it only leaves out misspelled words.
         assert!(match_term_with_mode(&term("ngnix"), b"config-unix.h", MatchMode::Fuzzy).is_some());
+    }
+
+    #[test]
+    fn swapped_letters_rank_above_other_misspellings() {
+        for (query, word, swapped) in [
+            ("raedme", "README", true),
+            ("ngnix", "nginx", true),
+            ("ngnxi", "nginx", false), // two swaps
+            ("readme", "readme", false),
+            ("readmx", "readme", false),
+            ("raedm", "readme", false),
+            ("ab", "ba", true),
+        ] {
+            assert_eq!(is_swapped(query.as_bytes(), word.as_bytes()), swapped, "{query} {word}");
+        }
+        let score = |query: &str, name: &str| match_term(&term(query), name.as_bytes()).unwrap().score;
+        assert!(score("raedme", "README.md") > score("reabme", "README.md") + 700);
+        assert!(score("readme", "my-readme.txt") > score("raedme", "README.md"));
     }
 
     #[test]
